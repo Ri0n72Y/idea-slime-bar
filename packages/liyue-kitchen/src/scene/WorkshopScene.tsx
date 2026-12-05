@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Application, Container, Graphics, Polygon, Circle, Text } from "pixi.js";
 import type { GameState } from "../domain/game.ts";
 import { visitorPresent } from "../domain/visitors.ts";
+import { SURFACE_POLYGON, FLOOR_POLYGON, STORAGE_RECT, INVENTORY_RECT } from "../domain/spatial.ts";
 
 /**
  * Fixed 1600×900 authored scene coordinates. The parent begins at world y=56;
@@ -14,10 +15,11 @@ export type WorkshopZone =
   | "orb" | "customer" | "shelf" | "counter" | "peel" | "juice"
   | "storage" | "inventory" | "right" | "player" | null;
 
+export type WorkshopHit = { zone: WorkshopZone; x:number; y:number };
 type Props = {
   state: GameState;
   onEnterGarden: () => void;
-  onRegisterHitTest: (pick: (clientX: number, clientY: number) => WorkshopZone) => () => void;
+  onRegisterHitTest: (pick: (clientX: number, clientY: number) => WorkshopHit | null) => () => void;
 };
 type Region = { zone: Exclude<WorkshopZone, null>; polygon: Polygon | Circle };
 type Palette = { wood: number; dark: number; ink: number; cream: number };
@@ -35,19 +37,19 @@ export const WORKSHOP_GEOMETRY = {
   window: [550,145,520,235], windowFrame: [520,122,580,283],
   orb: { x:248, y:278, r:106 },
   orbBase: [155,345,190,60], shelf: [1190,200,380,205],
-  surface: [0,514,135,444,510,444,510,405,1090,405,1090,444,1460,444,1600,514,1600,572,1215,580,1180,568,1080,492,1040,480,560,480,520,492,420,568,385,580,0,580],
+  surface: SURFACE_POLYGON,
   leftCabinet: [0,580,385,580,420,568,420,845,0,845],
   leftInner: [420,568,520,492,550,480,550,735,420,845],
   middleCabinet: [550,480,1050,480,1050,735,550,735],
   rightInner: [1050,480,1080,492,1180,568,1180,845,1050,735],
   rightCabinet: [1180,568,1215,580,1600,580,1600,845,1180,845],
-  floor: [550,735,1050,735,1180,845,1600,845,1600,865,0,865,0,845,420,845],
+  floor: FLOOR_POLYGON,
   rug: [550,735,1050,735,1180,845,420,845],
   sink: [40,480,200,65],
   peel: [245,495,175,62],
   machine: [420,335,78,130],
   machineFoot: [420,444,78,24],
-  storage: [40,610,325,210], inventory: [1230,610,330,210],
+  storage: STORAGE_RECT, inventory: INVENTORY_RECT,
   overlays: {
     orb: [100,135,296,270],
     customer: [550,145,520,195],
@@ -315,14 +317,14 @@ export function WorkshopScene({ state, onEnterGarden, onRegisterHitTest }: Props
     let disposed = false;
     let observer: ResizeObserver | null = null;
     let unregister = () => {};
-    const hit = (clientX: number, clientY: number): WorkshopZone => {
+    const hit = (clientX: number, clientY: number): WorkshopHit | null => {
       if (!appRef.current) return null;
       const b = app.canvas.getBoundingClientRect();
       if (!b.width || !b.height || clientX < b.left || clientX > b.right ||
         clientY < b.top || clientY > b.bottom) return null;
       const x = (clientX - b.left) * WIDTH / b.width;
       const y = TOP + (clientY - b.top) * HEIGHT / b.height;
-      return HITS.find(region => region.polygon.contains(x, y))?.zone ?? null;
+      return {zone:HITS.find(region => region.polygon.contains(x,y))?.zone ?? null,x,y};
     };
     const resize = () => {
       if (disposed || !appRef.current) return;
