@@ -8,9 +8,12 @@ const packageDir = fileURLToPath(new URL("..", import.meta.url));
 const source = join(packageDir, "src", "domain");
 const original = JSON.parse(await readFile(join(source, "balance.config.json"), "utf8"));
 const scratch = await mkdtemp(join(tmpdir(), "liyue-balance-"));
+const scratchDomain = join(scratch, "packages", "liyue-kitchen", "src", "domain");
 
 try {
-  await cp(source, join(scratch, "domain"), { recursive: true });
+  await mkdir(join(scratch, "packages", "liyue-kitchen", "src"), { recursive: true });
+  await cp(source, scratchDomain, { recursive: true });
+  await cp(join(packageDir, "..", "game-core"), join(scratch, "packages", "game-core"), { recursive: true });
   await writeFile(join(scratch, "package.json"), '{"type":"module"}');
   const originalGame = await import(pathToFileURL(join(source, "game.ts")).href);
   const originalEnergy = await import(pathToFileURL(join(source, "economy.ts")).href);
@@ -45,15 +48,15 @@ try {
   alternative.technology.collectBagCost = 9;
   alternative.visitors.rewards.greet = 8;
 
-  await writeFile(join(scratch, "domain", "balance.config.json"), JSON.stringify(alternative, null, 2) + "\n");
-  const imported = pathToFileURL(join(scratch, "domain", "game.ts")).href;
+  await writeFile(join(scratchDomain, "balance.config.json"), JSON.stringify(alternative, null, 2) + "\n");
+  const imported = pathToFileURL(join(scratchDomain, "game.ts")).href;
   const G = await import(imported);
-  const E = await import(pathToFileURL(join(scratch, "domain", "economy.ts")).href);
-  const S = await import(pathToFileURL(join(scratch, "domain", "save.ts")).href);
-  const Growth = await import(pathToFileURL(join(scratch, "domain", "growth.ts")).href);
-  const Reactions = await import(pathToFileURL(join(scratch, "domain", "reactions.ts")).href);
-  const Config = await import(pathToFileURL(join(scratch, "domain", "config.ts")).href);
-  const Balance = await import(pathToFileURL(join(scratch, "domain", "balance.ts")).href);
+  const E = await import(pathToFileURL(join(scratchDomain, "economy.ts")).href);
+  const S = await import(pathToFileURL(join(scratchDomain, "save.ts")).href);
+  const Growth = await import(pathToFileURL(join(scratchDomain, "growth.ts")).href);
+  const Reactions = await import(pathToFileURL(join(scratchDomain, "reactions.ts")).href);
+  const Config = await import(pathToFileURL(join(scratchDomain, "config.ts")).href);
+  const Balance = await import(pathToFileURL(join(scratchDomain, "balance.ts")).href);
   assert.equal(Balance.BALANCE.world.ballInitialV, 80);
   assert.equal(G.newGame(101).dayCondenseLimit, 6);
   assert.equal(G.newGame(101).orders["order:first"].dueDay, 13);
