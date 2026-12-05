@@ -1,5 +1,9 @@
 # 璃月厨房：还得自己种 — MVP
 
+> **2026-12-05 最新合同：[23｜Core、内容包与双空间玩法](23-core-content-and-spatial-contract.md)。** 宽/窄屏同等支持、可扩张网格洞天、自由柜台及Core/内容包切割优先于下文历史固定七格、横屏及技术/空间冲突条目；其余原规则保留。
+
+> **B批施工提案：[24｜双空间、落果与仙灵最小施工合同](24-grid-and-spatial-implementation-contract.md)。** 已补齐实际空间/迁移/身份接口，交Lead批准实施；不改变成长及经济候选。
+
 ## 定位
 
 单机 2D 种植、生产与发现游戏。玩家在璃月厨房操作七格洞天水晶球，培养具有七元素特性的水瓜，收获并加工成果汁，完成限时委托，积累洞天仙力，探索新知识和技术。访客与剧情在核心循环完成后接入。
@@ -42,3 +46,10 @@
 - [03-production-and-state.md](03-production-and-state.md)：生产链、领域状态与存档
 - [04-adeptal-energy-and-plots.md](04-adeptal-energy-and-plots.md)：洞天仙力、地格开垦
 - [05-ui-driven-implementation.md](05-ui-driven-implementation.md)：U1～U9 工作切片与验收
+
+## 数值策划补充
+
+- [19-organ-growth-and-economy-contract.md](19-organ-growth-and-economy-contract.md)：已确认器官与经营规则
+- [20-organ-cycle-and-business-balance.md](20-organ-cycle-and-business-balance.md)：器官循环与经营数值候选
+- [21-sensory-preference-and-customer-yield.md](21-sensory-preference-and-customer-yield.md)：既有感官体系下的角色偏好、满意度与元素供给
+- [22-customer-preference-evidence.md](22-customer-preference-evidence.md)：现有角色事实、偏好证据与资料缺口
