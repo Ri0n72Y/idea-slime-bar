@@ -1,3 +1,4 @@
+import { nextRandom } from "../../../game-core/src/index.ts";
 /** U2 authoritative world state. No React, PixiJS or browser APIs in this module. */
 import { ELEMENTS, U2_CONFIG, elementIndex, vectorSum, zeros, type Element, type Vector } from "./config.ts";
 import { advancePlotOneUH, newLedger, newTree, type GardenPlot, type NightLedger, type TreeStage } from "./growth.ts";
@@ -172,12 +173,7 @@ export function enableCurrentProcessing(state: GameState): GameState {
   return state.juiceBatches === undefined ? { ...state, juiceBatches: {} } : state;
 }
 
-export function nextRandom(state: GameState): number {
-  let x = state.randomState >>> 0;
-  x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
-  state.randomState = x >>> 0;
-  return state.randomState / 0x100000000;
-}
+export { nextRandom };
 function event(state: GameState, kind: string, message: string, fact?: string, sourceId?: string) {
   state.eventLog.push({ id: `event:${state.nextObjectSeq++}`, day: state.day,
     worldUH: state.worldUH, kind, message, ...(fact && sourceId ? { fact, sourceId } : {}) });

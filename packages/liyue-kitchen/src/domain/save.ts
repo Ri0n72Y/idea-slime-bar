@@ -1,3 +1,4 @@
+import { createSaveEnvelope, readSaveHeader, type SaveEnvelope } from "../../../game-core/src/index.ts";
 import { PLOT_IDS, OPENING_SOURCE, OPENING_SEED_ID, OPENING_FRUIT_ID, OPENING_SEED_POSITION, sourceKey, type GameItem, type GameState, type ItemLocation, type SourceIdentity } from "./game.ts";
 import { ECONOMY_CANDIDATE, newEnergyAccount } from "./economy.ts";
 import { DISCOVERY_NODES, migrateDiscoveryEvidence } from "./discovery.ts";
@@ -11,7 +12,8 @@ const STORE_NAME = "game-saves";
 const SAVE_KEY = "primary";
 export const SAVE_VERSION = 6 as const;
 
-type SaveRecord = { version: number; game: unknown };
+export const CONTENT_ID = "liyue-kitchen";
+type SaveRecord = SaveEnvelope<unknown>;
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isVector = (v: unknown): v is number[] =>
@@ -75,8 +77,9 @@ const validItem = (id: string, value: unknown): value is GameItem => {
 };
 
 /** Validate U2/U3/U4 snapshots and upgrade to U5/U6 without minting resources. */
-export function validateSave(value: unknown): GameState | null {
-  if (!isObject(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== SAVE_VERSION) ||
+export function validateSave(input: unknown): GameState | null {
+  const value = readSaveHeader(input, CONTENT_ID, true);
+  if (!value || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== SAVE_VERSION) ||
       !isObject(value.game)) return null;
   const legacySeed = value.version === 1;
   const g = structuredClone(value.game);
@@ -475,12 +478,12 @@ export async function loadGame(): Promise<GameState | null> {
   if (record === undefined) return null;
   const game = validateSave(record);
   if (!game) throw new Error("存档损坏或版本不受支持；不会覆盖已有存档");
-  if (record.version !== SAVE_VERSION) await saveGame(game);
+  if (record.version !== SAVE_VERSION || record.contentId !== CONTENT_ID) await saveGame(game);
   return game;
 }
 /** Share the exact IndexedDB save envelope with downloadable backups. */
 export function saveEnvelope(game: GameState): SaveRecord {
-  return { version: SAVE_VERSION, game: structuredClone(game) };
+  return createSaveEnvelope(CONTENT_ID, SAVE_VERSION, game);
 }
 export async function saveGame(game: GameState): Promise<void> {
   const record = saveEnvelope(game);
