@@ -70,6 +70,7 @@ export function App() {
   const saveStatus = useSyncExternalStore(gameStore.subscribe, gameStore.getSaveStatus);
   const saveError = useSyncExternalStore(gameStore.subscribe, gameStore.getError);
   const viewportRef=useRef<HTMLDivElement>(null);
+  const [workshopZoom,setWorkshopZoom]=useState(1);
   const [selectedCellId,setSelectedCellId]=useState<string|null>(null);
   const panWorkshop=(fraction:number)=>{const el=viewportRef.current;if(el)el.scrollTo({left:(el.scrollWidth-el.clientWidth)*fraction,behavior:"smooth"});};
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -318,7 +319,7 @@ export function App() {
             <h2>洞天水晶球</h2>
             <span>{Object.keys(state.looseBalls).length} 枚元素球待收集 · 点击收集</span>
           </div>
-          <CrystalScene key={worldEpoch} state={state} selectedCellId={selectedCellId} hoverPlotId={drag?.target?.scene.plotId ?? null}
+          <CrystalScene key={worldEpoch} state={state} selectedCellId={selectedCellId} dragPoint={drag?{x:drag.x,y:drag.y}:null} hoverPlotId={drag?.target?.scene.plotId ?? null}
             onChoose={choosePlot} onCollect={collectBall} onStartHarvestDrag={beginHarvestDrag}
             onSelectItem={selectItem} onStartGroundDrag={startGroundDrag}
             onRegisterDropTarget={registerDropTarget} />
@@ -531,9 +532,9 @@ export function App() {
 
       {scene === "workshop" ? (
         <div className="workshop-view">
-          <nav className="workshop-pan" aria-label="工坊镜头"><button type="button" onClick={()=>panWorkshop(0)}>左 · 加工</button><button type="button" onClick={()=>panWorkshop(.5)}>中 · 接客</button><button type="button" onClick={()=>panWorkshop(1)}>右 · 仓储</button></nav>
+          <nav className="workshop-pan" aria-label="工坊镜头"><button type="button" onClick={()=>panWorkshop(0)}>左 · 加工</button><button type="button" onClick={()=>panWorkshop(.5)}>中 · 接客</button><button type="button" onClick={()=>panWorkshop(1)}>右 · 仓储</button><button type="button" disabled={workshopZoom<=1} onClick={()=>setWorkshopZoom(z=>Math.max(1,z-.25))}>−</button><button type="button" onClick={()=>setWorkshopZoom(1)}>{Math.round(workshopZoom*100)}%</button><button type="button" disabled={workshopZoom>=2} onClick={()=>setWorkshopZoom(z=>Math.min(2,z+.25))}>＋</button></nav>
           <div className="workshop-viewport" ref={viewportRef}>
-        <main className="workshop-scene workshop-pixi-scene" data-testid="workshop-scene"
+        <main className="workshop-scene workshop-pixi-scene" style={{width:`max(${workshopZoom*100}%, ${workshopZoom*1200}px)`}} data-testid="workshop-scene"
           aria-label="璃月厨房工坊与 U 型连体柜台">
           <WorkshopScene state={state} onEnterGarden={() => { if (!dragRef.current) navigateScene("garden"); }}
             onRegisterHitTest={registerWorkshopPick} />

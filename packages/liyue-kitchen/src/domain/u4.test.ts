@@ -6,7 +6,7 @@ import { zeros } from "./config.ts";
 import { validateSave, saveEnvelope } from "./save.ts";
 import { openingTutorial, hasDeliveredHomegrownJuice } from "./tutorial.ts";
 import { enableSpatialWorld, freeCells, cellLocation, cells, allocateFruitIds, plotCell } from "./spatial.ts";
-import { fitGrid, project, unproject, gridAt } from "../scene/plotGeometry.ts";
+import { fitGrid, project, unproject, gridAt, viewCamera } from "../scene/plotGeometry.ts";
 import { sourceKey } from "./game.ts";
 import { rewardEnergy } from "./economy.ts";
 
@@ -279,7 +279,9 @@ test("B: old ground items migrate without loss, continuous surface stacking pres
 test("B: same source fruit cycle survives real juice processing and delivery; grid projection has inverse",()=>{
   let g=enableSpatialWorld(newOpeningGame());
   const camera=fitGrid(cells(g),340,440);
+  const zoomed=viewCamera(cells(g),340,440,{zoom:2,dx:.2,dy:-.1});
   for(const c of cells(g)){
+    const z=project(zoomed,c.x+.5,c.y+.5);assert.deepEqual(gridAt(zoomed,z.x,z.y),{x:c.x,y:c.y});
     const p=project(camera,c.x+.5,c.y+.5);
     assert.deepEqual(gridAt(camera,p.x,p.y),{x:c.x,y:c.y});
     const q=unproject(camera,p.x,p.y);

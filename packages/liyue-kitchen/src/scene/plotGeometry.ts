@@ -25,3 +25,11 @@ export function fitGrid(cells:Cell[],width:number,height:number): Camera {
   const w=Math.max(1,Math.min(160,(width*.76)/(x1-x0),(height*.52)/(y1-y0)));
   return {ox:width/2-(x0+x1)*w/2,oy:height*.49-(y0+y1)*w/2,w};
 }
+
+/** Viewport-relative camera state; never persisted as logical item coordinates. */
+export type GridView = {zoom:number;dx:number;dy:number};
+export function viewCamera(cells:Cell[],width:number,height:number,view:GridView):Camera {
+  const base=fitGrid(cells,width,height);
+  return {w:base.w*view.zoom,ox:width/2+(base.ox-width/2)*view.zoom+view.dx*width,
+    oy:height/2+(base.oy-height/2)*view.zoom+view.dy*height};
+}

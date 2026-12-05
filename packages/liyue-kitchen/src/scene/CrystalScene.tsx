@@ -5,11 +5,11 @@ import { cells, cellId, type Cell } from "../domain/spatial";
 import type { GameState, PlotId } from "../domain/game";
 import { growthStageLabel, plotLabel } from "../uiLabels";
 import { stageLabel } from "../domain/game";
-import { cellPolygon, fitGrid, gridAt, project } from "./plotGeometry";
+import { cellPolygon, viewCamera, gridAt, project, type GridView } from "./plotGeometry";
 
 export type SceneDropTarget = { plotId: PlotId | null; ground: { plotId: PlotId; cellId:string; x: number; y: number } | null };
 type Props = {
-  state: GameState; hoverPlotId: PlotId | null; selectedCellId:string|null;
+  state: GameState; hoverPlotId: PlotId | null; selectedCellId:string|null; dragPoint:{x:number;y:number}|null;
   onChoose: (cellId:string,plotId:PlotId|null) => void;
   onCollect: (ballId:string) => void;
   onStartHarvestDrag: (plotId:PlotId,plantId:string,leafId:string,fruitId:string,pointerId:number,x:number,y:number) => void;
@@ -22,11 +22,11 @@ function label(app:Application,text:string,x:number,y:number,size:number,fill=0x
   t.anchor.set(.5);t.position.set(x,y);t.eventMode="none";app.stage.addChild(t);
 }
 function depth(a:Cell,b:Cell) {return a.x+a.y-b.x-b.y || a.x-b.x || a.id.localeCompare(b.id);}
-function draw(app:Application,p:Props) {
+function draw(app:Application,p:Props,view:GridView) {
   app.stage.removeChildren().forEach(child=>child.destroy({children:true}));
   const {state}=p,w=app.screen.width,h=app.screen.height;
   if(w<=0||h<=0)return;
-  const grid=cells(state).sort(depth),camera=fitGrid(grid,w,h),size=camera.w;
+  const grid=cells(state).sort(depth),camera=viewCamera(grid,w,h,view),size=camera.w;
   for(const c of grid){
     const plot=c.plotId?state.plots[c.plotId]:null;
     const center=project(camera,c.x+.5,c.y+.5),points=cellPolygon(camera,c);
@@ -88,6 +88,17 @@ export function CrystalScene(props:Props) {
   const hostRef=useRef<HTMLDivElement>(null), appRef=useRef<Application|null>(null), ref=useRef(props);
   ref.current=props;
   const [error,setError]=useState("");
+  const [view,setView]=useState<GridView>({zoom:1,dx:0,dy:0});
+  const viewRef=useRef(view);viewRef.current=view;
+  const pan=(dx:number,dy:number)=>setView(v=>{
+    const bound=(v.zoom-1)*.7;
+    const x=Math.max(-bound,Math.min(bound,v.dx+dx)),y=Math.max(-bound,Math.min(bound,v.dy+dy));
+    return x===v.dx&&y===v.dy?v:{...v,dx:x,dy:y};
+  });
+  const zoom=(delta:number)=>setView(v=>{
+    const z=Math.max(1,Math.min(3,v.zoom+delta)),bound=(z-1)*.7;
+    return {zoom:z,dx:Math.max(-bound,Math.min(bound,v.dx)),dy:Math.max(-bound,Math.min(bound,v.dy))};
+  });
   useEffect(()=>{
     const host=hostRef.current;if(!host)return;
     const app=new Application();let disposed=false,observer:ResizeObserver|undefined,unregister:(()=>void)|undefined;
@@ -96,7 +107,7 @@ export function CrystalScene(props:Props) {
       if(!appRef.current)return empty;
       const b=app.canvas.getBoundingClientRect();
       if(!b.width||!b.height||clientX<b.left||clientX>=b.right||clientY<b.top||clientY>=b.bottom)return empty;
-      const grid=cells(ref.current.state),camera=fitGrid(grid,app.screen.width,app.screen.height);
+      const grid=cells(ref.current.state),camera=viewCamera(grid,app.screen.width,app.screen.height,viewRef.current);
       const point=gridAt(camera,(clientX-b.left)*app.screen.width/b.width,(clientY-b.top)*app.screen.height/b.height);
       const c=ref.current.state.space?.cells[cellId(point.x,point.y)];if(!c)return empty;
       return {plotId:c.plotId&&ref.current.state.plots[c.plotId].open?c.plotId:null,ground:{cellId:c.id,plotId:c.plotId??"P01",x:.5,y:.5}};
@@ -108,12 +119,38 @@ export function CrystalScene(props:Props) {
         appRef.current=app;app.ticker.stop();
         app.canvas.dataset.testid="crystal-canvas";app.canvas.setAttribute("aria-label","菱形洞天地块");
         app.canvas.style.width="100%";app.canvas.style.height="100%";host.appendChild(app.canvas);
-        const repaint=()=>{if(disposed)return;app.renderer.resize(Math.max(1,host.clientWidth),Math.max(1,host.clientHeight));draw(app,ref.current);app.renderer.render(app.stage);};
+        const repaint=()=>{if(disposed)return;app.renderer.resize(Math.max(1,host.clientWidth),Math.max(1,host.clientHeight));draw(app,ref.current,viewRef.current);app.renderer.render(app.stage);};
         observer=new ResizeObserver(repaint);observer.observe(host);unregister=props.onRegisterDropTarget(pick);repaint();
       }catch(cause){if(!disposed)setError("PixiJS 初始化失败："+String(cause));}
     })();
     return()=>{disposed=true;unregister?.();observer?.disconnect();if(appRef.current===app){appRef.current=null;app.destroy({removeView:true},{children:true});}};
   },[props.onRegisterDropTarget]);
-  useEffect(()=>{const app=appRef.current;if(app){draw(app,props);app.renderer.render(app.stage);}},[props.state,props.hoverPlotId,props.selectedCellId]);
-  return <div className="crystal-host" ref={hostRef} data-testid="crystal-host" aria-label="菱形洞天地块">{error&&<p className="renderer-error" role="alert">{error}</p>}</div>;
+  useEffect(()=>{const app=appRef.current;if(app){draw(app,props,view);app.renderer.render(app.stage);}},[props.state,props.hoverPlotId,props.selectedCellId,view]);
+  const dragging=props.dragPoint!==null;
+  useEffect(()=>{
+    if(!dragging)return;
+    let frame=0;
+    const edgePan=()=>{
+      const p=ref.current.dragPoint,b=hostRef.current?.getBoundingClientRect();
+      if(p&&b&&viewRef.current.zoom>1&&p.x>=b.left&&p.x<=b.right&&p.y>=b.top&&p.y<=b.bottom){
+        const dx=p.x>b.right-24?-.008:p.x<b.left+24?.008:0;
+        const dy=p.y>b.bottom-24?-.008:p.y<b.top+24?.008:0;
+        if(dx||dy)pan(dx,dy);
+      }
+      frame=requestAnimationFrame(edgePan);
+    };
+    frame=requestAnimationFrame(edgePan);return()=>cancelAnimationFrame(frame);
+  },[dragging]);
+  return <>
+    <div className="crystal-camera-controls" aria-label="洞天镜头">
+      <button type="button" onClick={()=>zoom(-.25)} disabled={view.zoom<=1}>−</button>
+      <button type="button" onClick={()=>setView({zoom:1,dx:0,dy:0})}>{Math.round(view.zoom*100)}% · 全景</button>
+      <button type="button" onClick={()=>zoom(.25)} disabled={view.zoom>=3}>＋</button>
+      <button type="button" onClick={()=>pan(.15,0)} disabled={view.zoom<=1} aria-label="向左看">←</button>
+      <button type="button" onClick={()=>pan(-.15,0)} disabled={view.zoom<=1} aria-label="向右看">→</button>
+      <button type="button" onClick={()=>pan(0,.15)} disabled={view.zoom<=1} aria-label="向上看">↑</button>
+      <button type="button" onClick={()=>pan(0,-.15)} disabled={view.zoom<=1} aria-label="向下看">↓</button>
+    </div>
+    <div className="crystal-host" ref={hostRef} data-testid="crystal-host" aria-label="菱形洞天地块">{error&&<p className="renderer-error" role="alert">{error}</p>}</div>
+  </>;
 }

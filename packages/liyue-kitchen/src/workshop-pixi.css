@@ -634,3 +634,12 @@
 
 .workshop-viewport .workshop-pixi-scene .surface-item { min-width:0; min-height:0; }
 .game-shell .plot-purchases > span { align-self:center; }
+
+/* Camera controls occupy layout rows, never the projected ground or item targets. */
+.workshop-pan { display:flex; flex-wrap:wrap; }
+.game-shell .crystal-region { display:flex; flex-direction:column; min-height:520px; height:auto; }
+.game-shell .crystal-title,.game-shell .crystal-footer { position:relative; inset:auto; flex:0 0 auto; padding:8px 10px; }
+.game-shell .crystal-host { position:relative; inset:auto; flex:1 1 320px; min-height:300px; overflow:hidden; }
+.crystal-camera-controls { display:flex; flex-wrap:wrap; gap:4px; padding:4px 10px; flex:0 0 auto; }
+.crystal-camera-controls button { min-height:32px; min-width:32px; }
+@media(max-width:800px){.game-shell .crystal-region{min-height:490px;}.game-shell .crystal-host{flex-basis:300px;}}
