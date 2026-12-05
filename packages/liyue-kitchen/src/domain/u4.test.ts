@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyCommand, fruitMass, isEdible, newGame, type GameState } from "./game.ts";
+import { applyCommand, fruitMass, isEdible, newGame, newOpeningGame, OPENING_FRUIT_ID, type GameState } from "./game.ts";
 import { newReactionState } from "./reactions.ts";
 import { zeros } from "./config.ts";
-import { validateSave } from "./save.ts";
+import { validateSave, saveEnvelope } from "./save.ts";
+import { openingTutorial, hasDeliveredHomegrownJuice } from "./tutorial.ts";
 
 const command = (g: GameState, c: Parameters<typeof applyCommand>[1]) => applyCommand(g, c);
 const byKind = (g: GameState, kind: string) => {
@@ -142,4 +143,49 @@ test("U4 v1/v2 migrations preserve unique IDs and v3 validates workbench state",
   workbench = moved(workbench, "PeeledFlesh", "juice");
   workbench = processed(workbench, "PeeledFlesh", "JUICE");
   assert.deepEqual(validateSave({ version: 6, game: workbench }), workbench);
+});
+
+test("opening tutorial proves homegrown cup delivery through harvest, processing and completed order, including early delivery and reload", () => {
+  let g = newOpeningGame();
+  assert.equal(openingTutorial(newGame()), null);
+  g = command(g, { type: "ENTER_ORB", itemId: "item:seed:1" });
+  g = command(g, { type: "PLANT_SEED", itemId: "item:seed:1", plotId: "P01" });
+  const plant = g.plots.P01.plant!;
+  plant.stage = "Sapling";
+  const leaf = structuredClone(mature().plots.P01.plant!.leaves[0]);
+  leaf.id = `${plant.id}:leaf:1`;
+  plant.leaves.push(leaf);
+  g = command(g, { type: "HARVEST", plotId: "P01", plantId: plant.id, leafId: leaf.id });
+  assert.equal(hasDeliveredHomegrownJuice(g), false);
+  const fruit = Object.values(g.items).find(x => x.kind === "Aquamelon" && x.id !== OPENING_FRUIT_ID)!;
+  g = command(g, { type: "MOVE_ITEM", itemId: fruit.id, destination: { kind: "workbench", slot: "peel" } });
+  g = command(g, { type: "PROCESS_ITEM", itemId: fruit.id, action: "PEEL" });
+  g = processed(moved(g, "PeeledFlesh", "juice"), "PeeledFlesh", "JUICE");
+  g = processed(g, "RawJuice", "CUP");
+  assert.equal(hasDeliveredHomegrownJuice(g), false);
+  const cup = byKind(g, "AquamelonJuiceCup").id;
+  g = command(g, { type: "DELIVER_ORDER", orderId: "order:first", itemIds: [cup] });
+  assert.equal(hasDeliveredHomegrownJuice(g), false);
+  g = command(g, { type: "ACCEPT_ORDER", orderId: "order:first" });
+  g = command(g, { type: "DELIVER_ORDER", orderId: "order:first", itemIds: [cup] });
+  assert.equal(hasDeliveredHomegrownJuice(g), true);
+  assert.equal(openingTutorial(g)?.complete, false);
+  const raw = byKind(g, "RawJuice");
+  g = command(g, { type: "MOVE_ITEM", itemId: raw.id, destination: { kind: "storage" } });
+  g = command(g, { type: "MOVE_ITEM", itemId: OPENING_FRUIT_ID, destination: { kind: "workbench", slot: "peel" } });
+  g = processed(g, "Aquamelon", "PEEL");
+  g = processed(moved(g, "PeeledFlesh", "juice"), "PeeledFlesh", "JUICE");
+  const openingRaw = Object.values(g.items).find(x => x.kind === "RawJuice" && x.location.kind === "workbench")!;
+  g = command(g, { type: "PROCESS_ITEM", itemId: openingRaw.id, action: "CUP" });
+  const openingCup = byKind(g, "AquamelonJuiceCup").id;
+  const order = Object.values(g.orders).find(o => o.state === "available" && o.itemKind === "juice_cup")!;
+  g = command(g, { type: "ACCEPT_ORDER", orderId: order.id });
+  g = command(g, { type: "DELIVER_ORDER", orderId: order.id, itemIds: [openingCup] });
+  assert.equal(openingTutorial(g)?.complete, true);
+  const restored = validateSave(saveEnvelope(g));
+  assert.ok(restored);
+  assert.deepEqual(openingTutorial(restored), openingTutorial(g));
+  const withoutHarvest = structuredClone(g);
+  withoutHarvest.harvestedSources = [];
+  assert.equal(hasDeliveredHomegrownJuice(withoutHarvest), false);
 });

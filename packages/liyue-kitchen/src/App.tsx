@@ -1,3 +1,4 @@
+import { openingTutorial } from "./domain/tutorial";
 import "./u2.css";
 import "./u3.css";
 import "./u4.css";
@@ -503,14 +504,19 @@ export function App() {
               data-testid="workshop-ground-seed" data-item-id={item.id}
               aria-label="拖动工坊地面的水瓜种子" onPointerDown={e => startDrag(e, item.id)}
               onClick={() => selectItem(item.id)}>🌰</button>)}
-          {state.opening && <section className="opening-task-board" style={workshopOverlay("tasks")}
-            aria-label="开局任务板" data-testid="opening-task-board">
-            <h2>开局任务</h2>
-            <p data-testid="task-plant" data-completed={!!state.opening.plantedPlantId}>
-              {state.opening.plantedPlantId ? "✓" : "○"} 将种子带入水晶球并播种</p>
-            <p data-testid="task-juice" data-completed={!!state.opening.firstCupOrderId}>
-              {state.opening.firstCupOrderId ? "✓" : "○"} 加工并交付首杯水瓜汁</p>
-          </section>}
+          {state.opening && (() => {
+            const tutorial = openingTutorial(state)!;
+            return <section className="opening-task-board" style={workshopOverlay("tasks")}
+              aria-label="开局任务板" data-testid="opening-task-board" data-completed={tutorial.complete}>
+              <h2>{tutorial.complete ? "教程完成" : "开局任务"}</h2>
+              <p data-testid="task-plant" data-completed={tutorial.planted}>
+                {tutorial.planted ? "✓" : "○"} 将种子带入水晶球并播种</p>
+              <p data-testid="task-juice" data-completed={tutorial.openingCup}>
+                {tutorial.openingCup ? "✓" : "○"} 加工并交付首杯水瓜汁</p>
+              {tutorial.planted && tutorial.openingCup && <p data-testid="task-homegrown" data-completed={tutorial.homegrown}>
+                {tutorial.homegrown ? "✓" : "○"} 采摘、加工并交付首次自产水瓜汁</p>}
+            </section>;
+          })()}
           <section className="region garden-entry workshop-orb-overlay" style={workshopOverlay("orb")} aria-label="水晶球设备"
             data-testid="garden-entry">
             <button type="button" className="workshop-orb-link" data-testid="enter-garden"

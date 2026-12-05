@@ -88,3 +88,13 @@ test("invalid import never writes and the new-world reset only creates one Seed"
   assert.equal(store.getSnapshot().items["item:seed:1"].kind, "Seed");
   assert.equal(saves, 1);
 });
+
+test("content-tagged and historical v6 saves retain the same state, foreign content is rejected", () => {
+  const g = newGame(123);
+  const envelope = saveEnvelope(g);
+  assert.equal(envelope.contentId, "liyue-kitchen");
+  assert.deepEqual(validateSave(envelope), validateSave({ version: 6, game: g }));
+  assert.equal(validateSave({ ...envelope, contentId: "another-game" }), null);
+  assert.equal(validateSave({ ...envelope, contentId: null }), null);
+  assert.equal(validateSave({ ...envelope, contentId: undefined }), null);
+});
