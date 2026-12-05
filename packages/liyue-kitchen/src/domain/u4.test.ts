@@ -159,7 +159,7 @@ test("opening tutorial proves homegrown cup delivery through harvest, processing
   assert.equal(hasDeliveredHomegrownJuice(g), false);
   const fruit = Object.values(g.items).find(x => x.kind === "Aquamelon" && x.id !== OPENING_FRUIT_ID)!;
   g = command(g, { type: "MOVE_ITEM", itemId: fruit.id, destination: { kind: "workbench", slot: "peel" } });
-  g = processed(g, "Aquamelon", "PEEL");
+  g = command(g, { type: "PROCESS_ITEM", itemId: fruit.id, action: "PEEL" });
   g = processed(moved(g, "PeeledFlesh", "juice"), "PeeledFlesh", "JUICE");
   g = processed(g, "RawJuice", "CUP");
   assert.equal(hasDeliveredHomegrownJuice(g), false);
