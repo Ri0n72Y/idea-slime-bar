@@ -70,7 +70,7 @@ export function deliverOrder(state: GameState, orderId: string, itemIds: string[
     return { ok: false, reason: "交付物品不存在，请重新选择有效材料。" };
   if (items.some(item => item?.kind !== wanted))
     return { ok: false, reason: `所选材料类型不符，本单需要${order.itemKind === "aquamelon" ? "完整水瓜" : "杯装水瓜汁"}，请重新选择。` };
-  if (items.some(item => item && item.location.kind !== "inventory" && item.location.kind !== "storage"))
+  if (items.some(item => item && item.location.kind !== "inventory" && item.location.kind !== "storage" && item.location.kind !== "counter"))
     return { ok: false, reason: "交付物品仍在水晶球地面或加工台，请先拖入物品栏/仓储区。" };
   for (const item of items) {
     if (!item) continue;

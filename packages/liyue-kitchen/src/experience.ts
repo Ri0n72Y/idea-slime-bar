@@ -12,7 +12,7 @@ export const orderItemTitle = (order: KitchenOrder): string =>
 const requiredKind = (order: KitchenOrder): GameItem["kind"] =>
   order.itemKind === "aquamelon" ? "Aquamelon" : "AquamelonJuiceCup";
 const accessible = (item: GameItem): boolean =>
-  item.location.kind === "inventory" || item.location.kind === "storage";
+  item.location.kind === "inventory" || item.location.kind === "storage" || item.location.kind === "counter";
 export const eligibleOrderItems = (state: GameState, order: KitchenOrder): GameItem[] =>
   Object.values(state.items).filter(item => item.kind === requiredKind(order) && accessible(item) &&
     !openingDeliveryWarning(state, order, item));

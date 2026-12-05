@@ -10,6 +10,7 @@ import { reconcileDiscoveries, type DiscoveryId, type DiscoveryRecord } from "./
 import { newLabor, newTechnology, purchaseCollectBag, type LaborRecord, type TechnologyRecord } from "./technology.ts";
 import { interactVisitor, newVisitor, type VisitorAction, type VisitorState } from "./visitors.ts";
 import { BALANCE } from "./balance.ts";
+import { allocateFruitIds, cellLocation, freeCells, isCellFree, isSurfaceKind, normalizeSurfaces, plotCell, surfaceLocation, type SpatialWorld } from "./spatial.ts";
 
 export const PLOT_IDS = ["P01", "P02", "P03", "P04", "P05", "P06", "P07"] as const;
 export type PlotId = (typeof PLOT_IDS)[number];
@@ -19,12 +20,13 @@ export type GameEvent = { id: string; day: number; worldUH: number; kind: string
 /** A world item has one persistent ID and exactly one location. */
 export type WorkbenchSlot = "peel" | "juice";
 export type ItemLocation =
-  | { kind: "inventory" }
-  | { kind: "storage" }
-  | { kind: "workshop-ground"; x: number; y: number }
-  | { kind: "ground"; plotId: PlotId; x: number; y: number }
+  | { kind: "inventory"; x?: number; y?: number; z?: number }
+  | { kind: "storage"; x?: number; y?: number; z?: number }
+  | { kind: "counter"; x: number; y: number; z?: number }
+  | { kind: "workshop-ground"; x: number; y: number; z?: number }
+  | { kind: "ground"; plotId: PlotId; x: number; y: number; cellId?: string }
   | { kind: "workbench"; slot: WorkbenchSlot };
-export type SourceIdentity = { plotId: PlotId; plantId: string; leafId: string };
+export type SourceIdentity = { plotId: PlotId; plantId: string; leafId: string; fruitId?: string };
 export type SeedItem = { id: string; kind: "Seed"; location: ItemLocation; origin?: SourceIdentity; affinity?: Vector };
 export type EdibleKind = "Aquamelon" | "PeeledFlesh" | "RawJuice" | "AquamelonJuiceCup";
 export type EdibleItem = {
@@ -70,13 +72,14 @@ export type JuiceBatch = { source: SourceIdentity; traits: Vector; totalMl: numb
 export type OpeningState = {
   affinity: Vector; plantedPlantId: string | null; firstCupOrderId: string | null;
 };
-export const sourceKey = (source: SourceIdentity) => `${source.plotId}/${source.plantId}/${source.leafId}`;
+export const sourceKey = (source: SourceIdentity) => `${source.plotId}/${source.plantId}/${source.leafId}${source.fruitId ? "/" + source.fruitId : ""}`;
 export type GameState = {
   /** Older worlds have no opening tutorial. The live store enables capacity
    * accounting for their subsequent juicing without minting legacy material. */
   opening?: OpeningState;
   juiceBatches?: Record<string, JuiceBatch>;
-  schemaVersion: 6;
+  schemaVersion: 6 | 7;
+  space?: SpatialWorld;
   day: number;
   worldUH: number;
   phase: "DAY_WORK" | "DAY_CONFIRM";
@@ -105,10 +108,10 @@ export type GameState = {
 };
 export type Command =
   | { type: "SELECT_PLOT"; plotId: PlotId }
-  | { type: "UNLOCK_PLOT"; plotId: PlotId }
+  | { type: "UNLOCK_PLOT"; plotId: PlotId; cellId?: string }
   | { type: "ENTER_ORB"; itemId: string }
   | { type: "PLANT_SEED"; itemId: string; plotId: PlotId }
-  | { type: "HARVEST"; plotId: PlotId; plantId: string; leafId: string }
+  | { type: "HARVEST"; plotId: PlotId; plantId: string; leafId: string; fruitId?: string; destination?: ItemLocation }
   | { type: "SELECT_ITEM"; itemId: string }
   | { type: "MOVE_ITEM"; itemId: string; destination: ItemLocation }
   | { type: "PROCESS_ITEM"; itemId: string; action: ProcessAction }
@@ -213,10 +216,32 @@ function snapshotPlot(plot: Plot) {
   };
 }
 
+function redeemHarvest(state: GameState,item: EdibleItem) {
+  const key=sourceKey(item.source);
+  if(state.adeptalEnergy.rewardedIds.includes("harvest:"+key))return;
+  const seedId=`item:seed:${state.nextObjectSeq++}`;
+  state.items[seedId]={id:seedId,kind:"Seed",location:{kind:"storage"},origin:{...item.source}};
+  rewardEnergy(state,"harvest:"+key,ECONOMY_CANDIDATE.matureHarvest);
+  if(state.space)delete state.space.pendingHarvest[key];
+  event(state,"harvest",`采摘 ${item.source.leafId} → ${item.id} + ${seedId}；${fruitMass(item).toFixed(3)}G`,"FRUIT_HARVESTED",item.id);
+}
+function detachFruit(state:GameState,plot:Plot,leaf:NonNullable<Plot["plant"]>["leaves"][number],location:ItemLocation,redeem:boolean){
+  const fruit=leaf.fruit!;
+  const id=`item:aquamelon:${state.nextObjectSeq++}`;
+  const item:AquamelonItem={id,kind:"Aquamelon",location,source:{plotId:plot.id,plantId:plot.plant!.id,leafId:leaf.id,fruitId:fruit.fruitId},
+    free:[...fruit.free],baseAffinity:[...fruit.baseAffinity],reaction:{...structuredClone(fruit.reaction),charged:false,burning:false},
+    lockedAffinity:fruit.lockedAffinity?[...fruit.lockedAffinity]:null};
+  leaf.fruit=null; state.items[id]=item;
+  const key=sourceKey(item.source);state.harvestedSources.push(key);
+  if(redeem){redeemHarvest(state,item);state.selectedItemId=id;}
+  else state.space!.pendingHarvest[key]=id;
+}
+
 /** Every successful command atomically returns a cloned next state. Invalid identity is a no-op. */
 export function applyCommand(previous: GameState, command: Command): GameState {
   const result = applyDomainCommand(previous, command);
   if (result !== previous) {
+    normalizeSurfaces(result);
     const known = new Set(previous.eventLog.map(e => e.id));
     reconcileDiscoveries(result, result.eventLog.filter(e => !known.has(e.id)));
   }
@@ -247,6 +272,8 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       previous.day !== command.expectedDay) return previous;
     const state = structuredClone(previous);
     const fromDay = state.day, fromUH = state.worldUH;
+    allocateFruitIds(state);
+    const ripe = PLOT_IDS.flatMap(id => (state.plots[id].plant?.leaves ?? []).flatMap(leaf => leaf.fruit?.stage === "MatureFruit" && leaf.fruit.fruitId ? [{ id, leafId:leaf.id, fruitId:leaf.fruit.fruitId }] : []));
     const ledger = newLedger();
     const oldSnapshots = Object.fromEntries(PLOT_IDS.map(id => [id, snapshotPlot(state.plots[id])])) as
       Record<PlotId, ReturnType<typeof snapshotPlot>>;
@@ -259,6 +286,7 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
         const events: string[] = [];
         const beforeGrowth = ledger.newTreeGrowthG + ledger.newOrganGrowthG;
         advancePlotOneUH(state.plots[id], state.worldUH, () => nextRandom(state), events, ledger);
+        allocateFruitIds(state);
         if (ledger.newTreeGrowthG + ledger.newOrganGrowthG > beforeGrowth + 1e-9) grownPlots.add(id);
         for (const description of events) {
           nightEvents.push(`第 ${state.worldUH}uh · ${id} · ${description}`);
@@ -267,6 +295,15 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
             state.plots[id].plant?.id);
         }
       }
+    }
+    if (state.space) for (const candidate of ripe.sort((a,b)=>a.fruitId.localeCompare(b.fruitId))) {
+      const plot=state.plots[candidate.id], leaf=plot.plant?.leaves.find(l=>l.id===candidate.leafId);
+      const origin=plotCell(state,plot.id);
+      if(!origin||!leaf?.fruit||leaf.fruit.fruitId!==candidate.fruitId)continue;
+      const target=freeCells(state,origin,true)[0];
+      if(!target)continue;
+      detachFruit(state,plot,leaf,cellLocation(target),false);
+      nightEvents.push(`${plot.id} 成熟水瓜已自然落地`);
     }
     // Loose balls age only as a consequence of the committed world-time progression.
     for (const ball of Object.values(state.looseBalls)) {
@@ -329,8 +366,13 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       return notice(state, "success", "已解锁收集袋，可一次收取场上全部元素球。");
     }
     case "UNLOCK_PLOT": {
+      const originalCell = plotCell(state,command.plotId);
+      const targetCell = state.space && command.cellId ? state.space.cells[command.cellId] : originalCell;
+      if(state.space && (!originalCell || !targetCell || !isCellFree(state,targetCell) || (targetCell.plotId !== null && targetCell.plotId !== command.plotId)))
+        return notice(state,"locked","该地格不可开垦或已占用。");
       const result = unlockPlot(state, command.plotId);
       if (!result.ok) return notice(state, "locked", result.reason);
+      if(originalCell && targetCell && originalCell !== targetCell){ originalCell.plotId=null; targetCell.plotId=command.plotId; }
       event(state, "unlock", `${command.plotId} 已开垦，花费 ${result.cost} 仙力`);
       state.selectedPlotId = command.plotId;
       return notice(state, "success", `已开垦 ${command.plotId}，花费 ${result.cost} 仙力。`);
@@ -354,6 +396,13 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
     case "ENTER_ORB": {
       const item = Object.hasOwn(state.items, command.itemId) ? state.items[command.itemId] : null;
       if (!item || item.location.kind === "ground") return notice(state, "locked", "物品已在园地或不存在。");
+      if(state.space){
+        const candidates=freeCells(state);
+        if(!candidates.length)return notice(state,"locked","洞天地面已满，物品未移动。");
+        item.location=cellLocation(candidates[Math.floor(nextRandom(state)*candidates.length)]);
+        event(state,"move",`物品 ${item.id} 已进入园地地面`);
+        return notice(state,"success","物品已进入园地，点击水晶球继续操作。");
+      }
       // Central P01 remains open; independent random offsets keep the object
       // near the center rather than consuming it in the planting command.
       item.location = { kind: "ground", plotId: "P01",
@@ -368,6 +417,7 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       if (!seed || seed.kind !== "Seed" || (seed.location.kind !== "inventory" && seed.location.kind !== "ground") ||
           (state.opening && seed.id === OPENING_SEED_ID && seed.location.kind !== "ground")) return notice(state, "locked", "种子已不存在，无法再次播种。");
       if (!p || !p.open) return notice(state, "locked", "此地格未开垦，种子未消耗。");
+      if(state.space){const cell=plotCell(state,p.id);if(!cell||!isCellFree(state,cell,seed.id))return notice(state,"locked","地格已占用，种子未消耗。");}
       if (p.plant) {
         const old = p.plant;
         // A cycle can be restarted only after a real harvest; never destroy attached fruit.
@@ -395,6 +445,24 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       const leaf = p.plant.leaves.find(l => l.id === command.leafId);
       if (!leaf?.fruit || leaf.fruit.stage !== "MatureFruit") {
         return notice(state, "locked", "只有成熟且尚未采摘的水瓜可以采收。");
+      }
+      if(state.space){
+        const existingId=leaf.fruit.fruitId;
+        if(command.fruitId && command.fruitId!==existingId)return notice(state,"locked","果实身份已改变，未采摘。");
+        if(!existingId)return notice(state,"locked","果实身份缺失，未采摘。");
+        const dest=command.destination;
+        let location:ItemLocation|null;
+        if(dest?.kind==="ground"){
+          const cell=dest.cellId?state.space.cells[dest.cellId]:plotCell(state,dest.plotId);
+          location=cell&&isCellFree(state,cell)?cellLocation(cell):null;
+        }else if(!dest)location=surfaceLocation(state,"storage");
+        else if(isSurfaceKind(dest.kind)){
+          const xy="x" in dest&&"y" in dest?dest:undefined;
+          location=surfaceLocation(state,dest.kind,xy?.x,xy?.y);
+        }else location=null;
+        if(!location)return notice(state,"locked","目标无法容纳水瓜，未采摘。");
+        detachFruit(state,p,leaf,location,true);
+        return notice(state,"success","已采摘成熟水瓜，并留种至工坊仓储。");
       }
       const fruit = leaf.fruit;
       // The original edible account leaves the tree. Never keep two owners.
@@ -435,10 +503,10 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       const item = Object.hasOwn(state.items, command.itemId) ? state.items[command.itemId] : null;
       if (!item) return notice(state, "locked", "物品不存在或无法搬运。");
       const dest = command.destination;
-      if (item.kind === "Seed" && !(item.location.kind === "ground" && dest.kind === "ground"))
+      if (!state.space && item.kind === "Seed" && !(item.location.kind === "ground" && dest.kind === "ground"))
         return notice(state, "locked", "种子需先进入水晶球，再在园地地面移动或播种。");
       if (dest.kind !== "inventory" && dest.kind !== "storage" && dest.kind !== "ground" &&
-          dest.kind !== "workbench")
+          dest.kind !== "workbench" && !(state.space && isSurfaceKind(dest.kind)))
         return notice(state, "locked", "未知放置位置。");
       if (dest.kind === "workbench") {
         if (dest.slot !== "peel" && dest.slot !== "juice")
@@ -449,6 +517,23 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
         if (Object.values(state.items).some(other => other.id !== item.id &&
             other.location.kind === "workbench" && other.location.slot === dest.slot))
           return notice(state, "locked", "工作台已被占用，材料未移动。");
+      }
+      if(state.space){
+        let location:ItemLocation|null=null;
+        if(dest.kind==="ground"){
+          const cell=dest.cellId?state.space.cells[dest.cellId]:plotCell(state,dest.plotId);
+          if(cell&&isCellFree(state,cell,item.id))location=cellLocation(cell);
+        }else if(dest.kind==="workbench")location=dest;
+        else if(isSurfaceKind(dest.kind)){
+          const xy="x" in dest&&"y" in dest?dest:undefined;
+          location=surfaceLocation(state,dest.kind,xy?.x,xy?.y);
+        }
+        if(!location)return notice(state,"locked","目标位置无效或已占用，物品未移动。");
+        if(item.kind==="Aquamelon" && location.kind!=="ground" && state.space.pendingHarvest[sourceKey(item.source)]===item.id)
+          redeemHarvest(state,item);
+        item.location=location; state.selectedItemId=item.id;
+        event(state,"move",`移动 ${item.id} → ${location.kind}`);
+        return notice(state,"success","物品已移动。");
       }
       if (dest.kind === "ground" && (
         !validPlot(state, dest.plotId)?.open ||

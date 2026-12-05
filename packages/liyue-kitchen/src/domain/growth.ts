@@ -10,6 +10,7 @@ export type LeafStage = "SmallLeaf" | "LargeLeaf" | "FibrousLeaf";
 export type FruitStage = "FlowerBud" | "Flower" | "GreenFruit" | "MatureFruit";
 
 export type Fruit = {
+  fruitId?: string;
   stage: FruitStage;
   free: Vector; // E_free: G only, the single consumable reproductive account
   reaction: ReactionState;
