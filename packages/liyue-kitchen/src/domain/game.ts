@@ -372,7 +372,7 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
         return notice(state,"locked","该地格不可开垦或已占用。");
       const result = unlockPlot(state, command.plotId);
       if (!result.ok) return notice(state, "locked", result.reason);
-      if(originalCell && targetCell && originalCell !== targetCell){ originalCell.plotId=null; targetCell.plotId=command.plotId; }
+      if(originalCell && targetCell && originalCell !== targetCell){ originalCell.plotId=null; targetCell.plotId=command.plotId; for(const item of Object.values(state.items))if(item.location.kind==="ground"&&item.location.cellId===originalCell.id)item.location.plotId="P01"; }
       event(state, "unlock", `${command.plotId} 已开垦，花费 ${result.cost} 仙力`);
       state.selectedPlotId = command.plotId;
       return notice(state, "success", `已开垦 ${command.plotId}，花费 ${result.cost} 仙力。`);
@@ -416,6 +416,7 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       const seed = Object.hasOwn(state.items, command.itemId) ? state.items[command.itemId] : null;
       if (!seed || seed.kind !== "Seed" || (seed.location.kind !== "inventory" && seed.location.kind !== "ground") ||
           (state.opening && seed.id === OPENING_SEED_ID && seed.location.kind !== "ground")) return notice(state, "locked", "种子已不存在，无法再次播种。");
+      if(state.space&&seed.location.kind!=="ground")return notice(state,"locked","先将种子放入洞天，再播种。");
       if (!p || !p.open) return notice(state, "locked", "此地格未开垦，种子未消耗。");
       if(state.space){const cell=plotCell(state,p.id);if(!cell||!isCellFree(state,cell,seed.id))return notice(state,"locked","地格已占用，种子未消耗。");}
       if (p.plant) {
@@ -448,7 +449,7 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
       }
       if(state.space){
         const existingId=leaf.fruit.fruitId;
-        if(command.fruitId && command.fruitId!==existingId)return notice(state,"locked","果实身份已改变，未采摘。");
+        if(command.fruitId!==existingId)return notice(state,"locked","果实身份已改变，未采摘。");
         if(!existingId)return notice(state,"locked","果实身份缺失，未采摘。");
         const dest=command.destination;
         let location:ItemLocation|null;

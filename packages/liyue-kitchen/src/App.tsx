@@ -10,7 +10,7 @@ import { ELEMENTS, ELEMENT_VIEW, U2_CONFIG } from "./domain/config";
 import { gameStore } from "./domain/store";
 import { fruitMass, remainingCondenses, stageLabel, OPENING_SOURCE, sourceKey, type GameItem, type ItemLocation, type PlotId, type WorkbenchSlot } from "./domain/game";
 import { CrystalScene, type SceneDropTarget } from "./scene/CrystalScene";
-import { WorkshopScene, workshopOverlay, workshopRectOverlay, WORKSHOP_GEOMETRY, type WorkshopZone } from "./scene/WorkshopScene";
+import { WorkshopScene, workshopOverlay, workshopRectOverlay, WORKSHOP_GEOMETRY, type WorkshopHit } from "./scene/WorkshopScene";
 import { ECONOMY_CANDIDATE } from "./domain/economy";
 import type { KitchenOrder } from "./domain/orders";
 import { visibleDiscoveries, type DiscoveryId } from "./domain/discovery";
@@ -21,6 +21,7 @@ import { eligibleOrderItems, itemTitle, nextActionHint, orderItemTitle, orderSel
 import "./experience.css";
 import { SaveManager } from "./SaveManager";
 import { createTapAction } from "./tapAction";
+import { isSurfaceKind, isCellFree, type SurfaceKind } from "./domain/spatial";
 import "./workshop.css";
 import "./workshop-pixi.css";
 
@@ -35,7 +36,7 @@ const graphCoordinates: Record<DiscoveryId, { x: number; y: number }> = {
   A16: { x: 948, y: 468 },
   V01: { x: 24, y: 465 }, V02: { x: 575, y: 505 },
 };
-type DropTarget = { zone: "inventory" | "storage" | "orb" | WorkbenchSlot | null; scene: SceneDropTarget };
+type DropTarget = { zone: SurfaceKind | "orb" | WorkbenchSlot | null; point?:{x:number;y:number}; scene: SceneDropTarget };
 type Drag = {
   itemId: string; kind: GameItem["kind"];
   pointerId: number; x: number; y: number;
@@ -44,17 +45,20 @@ type Drag = {
 const emptyScene: SceneDropTarget = { plotId: null, ground: null };
 function dropTargetAt(x: number, y: number,
   pick: ((x: number, y: number) => SceneDropTarget) | null,
-  workshopPick: ((x: number, y: number) => WorkshopZone) | null): DropTarget {
+  workshopPick: ((x: number, y: number) => WorkshopHit | null) | null): DropTarget {
   const element = document.elementFromPoint(x, y);
   const domZone = element?.closest("[data-item-drop-zone]")?.getAttribute("data-item-drop-zone");
   // In the workshop only the shared Pixi world geometry authorizes drops.
   // DOM targets still support interaction, but cannot enlarge device hit areas.
-  const semantic = workshopPick?.(x, y);
+  const hit = workshopPick?.(x, y);
+  const semantic=hit?.zone;
   const polygonZone = semantic === "peel" || semantic === "juice" ||
-    semantic === "storage" || semantic === "inventory" || semantic === "orb" ? semantic : null;
+    semantic === "storage" || semantic === "inventory" || semantic === "orb" ? semantic :
+    semantic === "counter" || semantic === "right" ? "counter" : semantic === "player" ? "workshop-ground" : null;
   return {
     zone: workshopPick ? polygonZone :
       domZone === "inventory" || domZone === "storage" ? domZone : null,
+    point:hit?{x:hit.x,y:hit.y}:undefined,
     scene: workshopPick ? emptyScene : pick?.(x, y) ?? emptyScene,
   };
 }
@@ -64,11 +68,14 @@ export function App() {
   const ready = useSyncExternalStore(gameStore.subscribe, gameStore.isReady);
   const saveStatus = useSyncExternalStore(gameStore.subscribe, gameStore.getSaveStatus);
   const saveError = useSyncExternalStore(gameStore.subscribe, gameStore.getError);
+  const viewportRef=useRef<HTMLDivElement>(null);
+  const [selectedCellId,setSelectedCellId]=useState<string|null>(null);
+  const panWorkshop=(fraction:number)=>{const el=viewportRef.current;if(el)el.scrollTo({left:(el.scrollWidth-el.clientWidth)*fraction,behavior:"smooth"});};
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const pickRef = useRef<((x: number, y: number) => SceneDropTarget) | null>(null);
-  const workshopPickRef = useRef<((x: number, y: number) => WorkshopZone) | null>(null);
-  const registerWorkshopPick = useCallback((pick: (x: number, y: number) => WorkshopZone) => {
+  const workshopPickRef = useRef<((x: number, y: number) => WorkshopHit | null) | null>(null);
+  const registerWorkshopPick = useCallback((pick: (x: number, y: number) => WorkshopHit | null) => {
     workshopPickRef.current = pick;
     return () => { if (workshopPickRef.current === pick) workshopPickRef.current = null; };
   }, []);
@@ -92,6 +99,7 @@ export function App() {
     setScene("workshop");
     setReportDismissed(null);
     setWorldEpoch(epoch => epoch + 1);
+    setSelectedCellId(null);
     setSaveManagerOpen(false);
   };
   const [showGuidance, setShowGuidance] = useState(() => {
@@ -114,10 +122,10 @@ export function App() {
     pickRef.current = pick;
     return () => { if (pickRef.current === pick) pickRef.current = null; };
   }, []);
-  const choosePlot = (plotId: PlotId) => gameStore.dispatch({ type: "SELECT_PLOT", plotId });
+  const choosePlot = (cellId:string,plotId: PlotId|null) => {setSelectedCellId(cellId);if(plotId)gameStore.dispatch({type:"SELECT_PLOT",plotId});};
   const collectBall = (ballId: string) => gameStore.dispatch({ type: "COLLECT_BALL", ballId });
-  const harvestFruit = (plotId: PlotId, plantId: string, leafId: string) =>
-    gameStore.dispatch({ type: "HARVEST", plotId, plantId, leafId });
+  const harvestFruit = (plotId: PlotId, plantId: string, leafId: string, fruitId:string) =>
+    gameStore.dispatch({ type: "HARVEST", plotId, plantId, leafId, fruitId });
   const selectItem = (itemId: string) => gameStore.dispatch({ type: "SELECT_ITEM", itemId });
   const beginDrag = (itemId: string, pointerId: number, x: number, y: number) => {
     const item = gameStore.getSnapshot().items[itemId];
@@ -152,22 +160,19 @@ export function App() {
       if (Math.hypot(event.clientX - current.originX, event.clientY - current.originY) < 8) return;
       if (target.zone === "orb") {
         gameStore.dispatch({ type: "ENTER_ORB", itemId: current.itemId });
-      } else if (current.kind === "Seed") {
-        if (target.scene.plotId && !target.zone)
-          gameStore.dispatch({ type: "PLANT_SEED", itemId: current.itemId, plotId: target.scene.plotId });
-        else if (target.scene.ground && !target.zone)
-          gameStore.dispatch({ type: "MOVE_ITEM", itemId: current.itemId, destination: { kind: "ground", ...target.scene.ground } });
-        else gameStore.dispatch({ type: "REJECT_DROP", reason: sceneRef.current === "workshop"
-          ? "将真实种子拖到水晶球圆形区域内，再进入园地播种；种子未消耗。"
-          : "种子需拖到园地里已开垦、空置的地格；未消耗种子。" });
       } else {
-        const destination: ItemLocation | null =
-          target.zone === "peel" || target.zone === "juice"
-            ? { kind: "workbench", slot: target.zone }
-            : target.zone ? { kind: target.zone } :
-              target.scene.ground ? { kind: "ground", ...target.scene.ground } : null;
-        if (destination) gameStore.dispatch({ type: "MOVE_ITEM", itemId: current.itemId, destination });
-        else gameStore.dispatch({ type: "REJECT_DROP", reason: "请将材料放在地面、物品栏、仓储或工作台。物品未移动。" });
+        const source=gameStore.getSnapshot().items[current.itemId];
+        if(!source)return;
+        if(current.kind==="Seed" && source.location.kind==="ground" && target.scene.plotId && !target.zone){
+          gameStore.dispatch({type:"PLANT_SEED",itemId:current.itemId,plotId:target.scene.plotId});
+          return;
+        }
+        const destination:ItemLocation|null =
+          target.zone==="peel"||target.zone==="juice"?{kind:"workbench",slot:target.zone}:
+          target.zone&&isSurfaceKind(target.zone)?{kind:target.zone,...target.point} as ItemLocation:
+          target.scene.ground?{kind:"ground",...target.scene.ground}:null;
+        if(destination)gameStore.dispatch({type:"MOVE_ITEM",itemId:current.itemId,destination});
+        else gameStore.dispatch({type:"REJECT_DROP",reason:"请选择合法地格、工坊台面或加工设备；物品未移动。"});
       }
     };
     const cancel = (event: PointerEvent) => {
@@ -183,11 +188,20 @@ export function App() {
       setDrag(null);
       gameStore.dispatch({ type: "REJECT_DROP", reason: "已取消拖放，物品位置不变。" });
     };
+    let frame=0;
+    const panDuringDrag=()=>{
+      const current=dragRef.current,el=viewportRef.current;
+      if(current&&el){const b=el.getBoundingClientRect();if(current.y>=b.top&&current.y<=b.bottom){if(current.x>b.right-32&&current.x<=b.right)el.scrollLeft+=12;else if(current.x<b.left+32&&current.x>=b.left)el.scrollLeft-=12;}}
+      if(current){if(current.y>window.innerHeight-35)window.scrollBy(0,10);else if(current.y<35)window.scrollBy(0,-10);}
+      frame=requestAnimationFrame(panDuringDrag);
+    };
+    frame=requestAnimationFrame(panDuringDrag);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -203,7 +217,7 @@ export function App() {
   );
 
   const selectedItem = state.selectedItemId ? state.items[state.selectedItemId] : undefined;
-  const inventoryItems = Object.values(state.items).filter(item => item.location.kind === "inventory");
+  const inventoryItems = Object.values(state.items).filter(item => item.location.kind === "inventory" || item.location.kind === "counter");
   const storageItems = Object.values(state.items).filter(item => item.location.kind === "storage");
   const benchItems = Object.values(state.items).filter(item => item.location.kind === "workbench");
   const peelItem = benchItems.find(item => item.location.kind === "workbench" && item.location.slot === "peel");
@@ -283,7 +297,7 @@ export function App() {
             <h2>洞天水晶球</h2>
             <span>{Object.keys(state.looseBalls).length} 枚元素球待收集 · 点击收集</span>
           </div>
-          <CrystalScene key={worldEpoch} state={state} hoverPlotId={drag?.target?.scene.plotId ?? null}
+          <CrystalScene key={worldEpoch} state={state} selectedCellId={selectedCellId} hoverPlotId={drag?.target?.scene.plotId ?? null}
             onChoose={choosePlot} onCollect={collectBall} onHarvest={harvestFruit}
             onSelectItem={selectItem} onStartGroundDrag={startGroundDrag}
             onRegisterDropTarget={registerDropTarget} />
@@ -295,7 +309,7 @@ export function App() {
                 .filter(id => !state.plots[id].open).map(id => (
                 <button key={id} type="button" data-testid={`unlock-${id}`}
                   disabled={state.phase !== "DAY_WORK"}
-                  {...tapAction(`unlock-${id}`, () => gameStore.dispatch({ type: "UNLOCK_PLOT", plotId: id }))}>
+                  {...tapAction(`unlock-${id}`, () => {const c=selectedCellId?state.space?.cells[selectedCellId]:undefined;gameStore.dispatch({type:"UNLOCK_PLOT",plotId:id,cellId:c&&isCellFree(state,c)&&(c.plotId===null||c.plotId===id)?c.id:undefined});})}>
                   开垦{plotLabel(id)} · {ECONOMY_CANDIDATE.plotCosts[id]}仙力
                 </button>
               ))}
@@ -399,7 +413,7 @@ export function App() {
 <section className="region inventory" aria-label="物品栏" data-testid="region-inventory" data-item-drop-zone="inventory">
             <h2>工作桌 · 物品栏 <small>{inventoryItems.length} 件</small></h2>
             <div className="inventory-line">
-{inventoryItems.map(item => (
+{scene==="garden" && inventoryItems.map(item => (
                 <div key={item.id} role="button" tabIndex={0}
                   aria-label={item.kind === "Seed" ? "拖拽水瓜种子" : `拖拽${itemLabel(item)}`}
                   className="seed-item" data-testid={item.kind === "Seed" ? "seed-item" : "fruit-inventory"}
@@ -412,7 +426,7 @@ export function App() {
                 </div>
               ))}
               {!inventoryItems.length && <p className="hint">暂无物品</p>}
-              <span className="hint">成熟水瓜留种一枚；拖动后续种子播种，旧树已采完可换种</span>
+              <span className="hint">成熟水瓜采收留种一枚；工坊物件可拖入空闲洞天地面</span>
             </div>
           </section>
   );
@@ -430,7 +444,7 @@ export function App() {
                   {info.icon} {info.name} · 浇灌</button>;
               })}
               {scene === "garden" && !state.heldElements.some(v => v > 0) && <p className="hint">收集元素球后在此选择浇灌</p>}
-              {storageItems.map(item => (
+              {scene==="garden" && storageItems.map(item => (
                 <div key={item.id} role="button" tabIndex={0} className="seed-item"
                   data-testid="fruit-storage" data-item-id={item.id}
                   onPointerDown={e => startDrag(e, item.id)} onClick={() => selectItem(item.id)}
@@ -494,16 +508,24 @@ export function App() {
       </header>
 
       {scene === "workshop" ? (
+        <div className="workshop-view">
+          <nav className="workshop-pan" aria-label="工坊镜头"><button type="button" onClick={()=>panWorkshop(0)}>左 · 加工</button><button type="button" onClick={()=>panWorkshop(.5)}>中 · 接客</button><button type="button" onClick={()=>panWorkshop(1)}>右 · 仓储</button></nav>
+          <div className="workshop-viewport" ref={viewportRef}>
         <main className="workshop-scene workshop-pixi-scene" data-testid="workshop-scene"
           aria-label="璃月厨房工坊与 U 型连体柜台">
           <WorkshopScene state={state} onEnterGarden={() => { if (!dragRef.current) navigateScene("garden"); }}
             onRegisterHitTest={registerWorkshopPick} />
-          {Object.values(state.items).map(item => item.location.kind === "workshop-ground" &&
-            <button type="button" key={item.id} className="workshop-ground-item seed-item"
-              style={workshopRectOverlay([item.location.x - 24, item.location.y - 24, 48, 48])}
-              data-testid="workshop-ground-seed" data-item-id={item.id}
-              aria-label="拖动工坊地面的水瓜种子" onPointerDown={e => startDrag(e, item.id)}
-              onClick={() => selectItem(item.id)}>🌰</button>)}
+          {Object.values(state.items).filter(item=>isSurfaceKind(item.location.kind)).sort((a,b)=>("z" in a.location?a.location.z??0:0)-("z" in b.location?b.location.z??0:0)).map(item=>{
+            const loc=item.location;
+            if(!("x" in loc)||!("y" in loc)||typeof loc.x!=="number"||typeof loc.y!=="number")return null;
+            return <button type="button" key={item.id} className="workshop-ground-item seed-item surface-item"
+              style={workshopRectOverlay([loc.x-24,loc.y-24,48,48])}
+              data-testid={loc.kind==="workshop-ground"&&item.kind==="Seed"?"workshop-ground-seed":"surface-item"} data-item-id={item.id}
+              aria-label={itemTitle(item)} title={itemTitle(item)} aria-pressed={state.selectedItemId===item.id}
+              onPointerDown={e=>startDrag(e,item.id)} onClick={()=>selectItem(item.id)}>
+              {item.kind==="Seed"?"🌰":item.kind==="Shell"?"🐚":item.kind==="VisitorGift"?"🎴":item.kind==="AquamelonJuiceCup"||item.kind==="RawJuice"?"🧃":"🍈"}
+            </button>;
+          })}
           {state.opening && (() => {
             const tutorial = openingTutorial(state)!;
             return <section className="opening-task-board" style={workshopOverlay("tasks")}
@@ -558,6 +580,8 @@ export function App() {
             <div className="workshop-inventory-overlay" style={workshopOverlay("inventory","cabinets")}>{inventoryPanel}</div>
           </div>
         </main>
+          </div>
+        </div>
       ) : (
         <main className="garden-scene" data-testid="garden-scene">
           {crystalPanel}

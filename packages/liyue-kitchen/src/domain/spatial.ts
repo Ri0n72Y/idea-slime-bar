@@ -24,14 +24,14 @@ export function isSurfaceKind(kind: string): kind is SurfaceKind {
 }
 export function validSurfacePoint(kind: SurfaceKind, x: number, y: number): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-  return [-12,12].every(dx => [-12,12].every(dy => {
+  return [-24,24].every(dx => [-24,24].every(dy => {
     const u = x+dx, v = y+dy;
     if (kind === "storage") return inRect(u,v,STORAGE_RECT);
     if (kind === "inventory") return inRect(u,v,INVENTORY_RECT);
     if (kind === "workshop-ground") return inside(u,v,FLOOR_POLYGON);
     return inside(u,v,SURFACE_POLYGON);
   })) && (kind !== "counter" || !blockedRects.some(([a,b,w,h]) =>
-    x+12 > a && x-12 < a+w && y+12 > b && y-12 < b+h));
+    x+24 > a && x-24 < a+w && y+24 > b && y-24 < b+h));
 }
 const defaults: Record<SurfaceKind, readonly [number,number]> = {
   storage: [202,720], inventory: [1395,720], counter: [1320,530], "workshop-ground": [800,790],
