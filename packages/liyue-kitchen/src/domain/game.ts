@@ -423,16 +423,21 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
           (state.opening && seed.id === OPENING_SEED_ID && seed.location.kind !== "ground")) return notice(state, "locked", "种子已不存在，无法再次播种。");
       if(state.space&&seed.location.kind!=="ground")return notice(state,"locked","先将种子放入洞天，再播种。");
       if (!p || !p.open) return notice(state, "locked", "此地格未开垦，种子未消耗。");
-      if(state.space){const cell=plotCell(state,p.id);if(!cell||!isCellFree(state,cell,seed.id))return notice(state,"locked","地格已占用，种子未消耗。");}
-      if (p.plant) {
-        const old = p.plant;
-        // A cycle can be restarted only after a real harvest; never destroy attached fruit.
+      const old = p.plant;
+      if (old) {
+        // Keep the existing recycle rule: only a harvested tree with no attached fruit may be replaced.
         const harvested = state.harvestedSources.some(key =>
           key.startsWith(`${p.id}/${old.id}/`));
         if (!harvested || old.leaves.some(leaf => leaf.fruit !== null))
           return notice(state, "locked", "此格仍在生长或有未采果实，不能更换植株。");
-        event(state, "recycle", `清理已采收植株 ${old.id}，在 ${p.id} 开启下一轮种植`);
       }
+      if (state.space) {
+        const cell = plotCell(state, p.id);
+        // Only the verified recyclable tree and the consumed seed may be ignored.
+        if (!cell || !isCellFree(state, cell, seed.id, old?.id))
+          return notice(state, "locked", "地格已占用，种子未消耗。");
+      }
+      if (old) event(state, "recycle", `清理已采收植株 ${old.id}，在 ${p.id} 开启下一轮种植`);
       const tree = newTree(`plant:${state.nextObjectSeq++}`);
       if (seed.affinity) tree.treeBaseAffinity = [...seed.affinity];
       p.plant = tree;

@@ -307,3 +307,57 @@ test("B: same source fruit cycle survives real juice processing and delivery; gr
   assert.equal(hasDeliveredHomegrownJuice(g),true);
   assert.deepEqual(validateSave(saveEnvelope(g)),g);
 });
+
+test("B: v7 replant consumes only a real seed after the old tree has no attached fruit", () => {
+  let g = enableSpatialWorld(newOpeningGame());
+  g = command(g, { type: "ENTER_ORB", itemId: "item:seed:1" });
+  g = command(g, { type: "PLANT_SEED", itemId: "item:seed:1", plotId: "P01" });
+  const old = g.plots.P01.plant!;
+  old.stage = "Sapling";
+  old.leaves = structuredClone(mature(2).plots.P01.plant!.leaves);
+  for (const [i, leaf] of old.leaves.entries()) leaf.id = old.id + ":leaf:" + (i + 1);
+  allocateFruitIds(g);
+  const harvest = (leaf: typeof old.leaves[number]) => ({
+    type: "HARVEST" as const, plotId: "P01" as const, plantId: old.id, leafId: leaf.id, fruitId: leaf.fruit!.fruitId,
+  });
+  const first = harvest(old.leaves[0]), second = harvest(old.leaves[1]);
+  g = command(g, first);
+  const seed = Object.values(g.items).find(item => item.kind === "Seed")!;
+  assert.ok(seed && seed.kind === "Seed" && seed.origin);
+  g = command(g, { type: "ENTER_ORB", itemId: seed.id });
+  assert.equal(g.items[seed.id].location.kind, "ground");
+  const replant = { type: "PLANT_SEED" as const, itemId: seed.id, plotId: "P01" as const };
+  const blocked = command(g, replant);
+  assert.deepEqual(blocked.items, g.items);
+  assert.deepEqual(blocked.plots, g.plots);
+  assert.deepEqual(blocked.adeptalEnergy, g.adeptalEnergy);
+  assert.equal(blocked.nextObjectSeq, g.nextObjectSeq);
+  g = command(g, second);
+  // A ground item on an otherwise empty cultivated cell is still a blocker.
+  rewardEnergy(g, "fixture:replant-energy", 100);
+  const next = freeCells(g).find(c => c.plotId === "P02") ?? freeCells(g)[0];
+  g = command(g, { type: "UNLOCK_PLOT", plotId: "P02", cellId: next.id });
+  const otherSeed = Object.values(g.items).find(item => item.kind === "Seed" && item.id !== seed.id)!;
+  g = command(g, { type: "MOVE_ITEM", itemId: otherSeed.id, destination: cellLocation(plotCell(g, "P02")!) });
+  assert.equal(g.items[otherSeed.id].location.kind, "ground");
+  assert.deepEqual(validateSave(saveEnvelope(g)), g);
+  const occupied = command(g, { ...replant, plotId: "P02" });
+  assert.deepEqual(occupied.items, g.items);
+  assert.deepEqual(occupied.plots, g.plots);
+  const before = g;
+  g = command(g, replant);
+  assert.notEqual(g.plots.P01.plant!.id, old.id);
+  assert.equal(g.plots.P01.plant!.stage, "Seed");
+  assert.equal(g.items[seed.id], undefined);
+  assert.deepEqual(g.plots.P01.soil, before.plots.P01.soil);
+  assert.deepEqual(g.harvestedSources, before.harvestedSources);
+  assert.deepEqual(g.adeptalEnergy, before.adeptalEnergy);
+  assert.equal(g.opening!.plantedPlantId, old.id);
+  const expectedItems = structuredClone(before.items);
+  delete expectedItems[seed.id];
+  assert.deepEqual(g.items, expectedItems);
+  assert.deepEqual(validateSave(saveEnvelope(g)), g);
+  const stale = command(g, replant);
+  assert.deepEqual(stale.items, g.items);
+  assert.deepEqual(stale.plots, g.plots);
+});

@@ -59,8 +59,9 @@ export function cells(state: GameState): Cell[] { return Object.values(state.spa
 export function plotCell(state: GameState, plotId: PlotId): Cell | undefined {
   return cells(state).find(cell => cell.plotId === plotId);
 }
-export function isCellFree(state: GameState, cell: Cell, exceptItem?: string): boolean {
-  return !(cell.plotId && state.plots[cell.plotId].plant) &&
+export function isCellFree(state: GameState, cell: Cell, exceptItem?: string, exceptPlant?: string): boolean {
+  const plant = cell.plotId ? state.plots[cell.plotId].plant : null;
+  return (!plant || plant.id === exceptPlant) &&
     !Object.values(state.items).some(item => item.id !== exceptItem && item.location.kind === "ground" && item.location.cellId === cell.id);
 }
 export function cellLocation(cell: Cell): ItemLocation {
