@@ -631,3 +631,6 @@
 .workshop-order-dock .order-main-action { min-height:40px; }
 .workshop-viewport .workshop-pixi-scene .region { font-size:13px; }
 @media(min-width:1200px){.workshop-pan{display:none;}}
+
+.workshop-viewport .workshop-pixi-scene .surface-item { min-width:0; min-height:0; }
+.game-shell .plot-purchases > span { align-self:center; }

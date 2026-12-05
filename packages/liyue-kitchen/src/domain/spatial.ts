@@ -38,7 +38,20 @@ const defaults: Record<SurfaceKind, readonly [number,number]> = {
 };
 export function surfaceLocation(state: GameState, kind: SurfaceKind, x?: number, y?: number): ItemLocation | null {
   if (!state.space) return null;
-  const [a,b] = defaults[kind], px=x??a, py=y??b;
+  if((x===undefined)!==(y===undefined))return null;
+  const [a,b] = defaults[kind];
+  let px=x??a,py=y??b;
+  if(x===undefined){
+    const candidates:[[number,number],...[number,number][]]=[[a,b]];
+    if(kind==="storage"||kind==="inventory"){
+      const [left,top,w,h]=kind==="storage"?STORAGE_RECT:INVENTORY_RECT;
+      for(let v=top+30;v<=top+h-30;v+=52)for(let u=left+30;u<=left+w-30;u+=52)candidates.push([u,v]);
+    }
+    const free=candidates.find(([u,v])=>validSurfacePoint(kind,u,v)&&!Object.values(state.items).some(i=>{
+      const loc=i.location;return loc.kind===kind&&"x" in loc&&"y" in loc&&typeof loc.x==="number"&&typeof loc.y==="number"&&Math.abs(loc.x-u)<48&&Math.abs(loc.y-v)<48;
+    }));
+    if(free)[px,py]=free;
+  }
   if (!validSurfacePoint(kind,px,py)) return null;
   return { kind, x:px, y:py, z:state.space.nextLayer++ } as ItemLocation;
 }
@@ -99,8 +112,11 @@ export function enableSpatialWorld(previous: GameState): GameState {
     if (loc.kind !== "ground") continue;
     let target = freeCells(state,plotCell(state,loc.plotId))[0];
     if (!target) {
-      const edge = cells(state).sort((a,b)=>b.x-a.x || a.y-b.y)[0];
-      target = addCell(world,edge.x+1,edge.y);
+      const origin=plotCell(state,loc.plotId)??{x:0,y:0};
+      const boundary=cells(state).flatMap(c=>[[c.x+1,c.y],[c.x-1,c.y],[c.x,c.y+1],[c.x,c.y-1]])
+        .filter(([x,y])=>!Object.hasOwn(world.cells,cellId(x,y)))
+        .sort((a,b)=>Math.abs(a[0]-origin.x)+Math.abs(a[1]-origin.y)-Math.abs(b[0]-origin.x)-Math.abs(b[1]-origin.y)||a[0]-b[0]||a[1]-b[1]);
+      target=addCell(world,boundary[0][0],boundary[0][1]);
     }
     item.location = cellLocation(target);
   }
@@ -136,7 +152,7 @@ export function validSpatialState(state: GameState): boolean {
   if (visited.size !== grid.length) return false;
   const occupied = new Set<string>(), layers = new Set<number>(), activeFruit = new Set<string>();
   const archived = new Set(state.harvestedSources.filter(k=>k.split("/").length===4).map(k=>k.split("/")[3]));
-  if (archived.size !== state.harvestedSources.filter(k=>k.split("/").length===4).length) return false;
+  if (archived.size !== state.harvestedSources.filter(k=>k.split("/").length===4).length || [...archived].some(id=>/^fruit:\d+$/.test(id)&&Number(id.slice(6))>=state.nextObjectSeq)) return false;
   for (const plot of Object.values(state.plots)) if (plot.plant) {
     const c=plotCell(state,plot.id); if(!c)return false; occupied.add(c.id);
     for(const leaf of plot.plant.leaves) if(leaf.fruit) {

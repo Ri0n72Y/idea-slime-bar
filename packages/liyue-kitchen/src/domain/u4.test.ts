@@ -8,6 +8,7 @@ import { openingTutorial, hasDeliveredHomegrownJuice } from "./tutorial.ts";
 import { enableSpatialWorld, freeCells, cellLocation, cells, allocateFruitIds, plotCell } from "./spatial.ts";
 import { fitGrid, project, unproject, gridAt } from "../scene/plotGeometry.ts";
 import { sourceKey } from "./game.ts";
+import { rewardEnergy } from "./economy.ts";
 
 const command = (g: GameState, c: Parameters<typeof applyCommand>[1]) => applyCommand(g, c);
 const byKind = (g: GameState, kind: string) => {
@@ -202,6 +203,14 @@ test("B: D1 has nine cells, one cultivation right, and full-grid rejection does 
   assert.equal(Object.values(g.plots).filter(p=>p.open).length,1);
   assert.equal(g.plots.P01.soil.reduce((a,b)=>a+b,0).toFixed(0),"1000");
   assert.deepEqual(validateSave(saveEnvelope(g)),g);
+  const rights=structuredClone(g);rewardEnergy(rights,"fixture:energy",100);
+  const selected=plotCell(rights,"P03")!;
+  const unlocked=command(rights,{type:"UNLOCK_PLOT",plotId:"P02",cellId:selected.id});
+  assert.equal(plotCell(unlocked,"P02")?.id,selected.id);
+  assert.equal(unlocked.plots.P02.open,true);assert.equal(unlocked.plots.P03.open,false);
+  assert.equal(unlocked.adeptalEnergy.spentTotal,8);
+  assert.deepEqual(validateSave(saveEnvelope(unlocked)),unlocked);
+  const cleared=command(unlocked,{type:"SELECT_PLOT",plotId:null});assert.equal(cleared.selectedPlotId,null);
   const full=structuredClone(g);
   for(const c of cells(full))full.items["fixture:"+c.id]={id:"fixture:"+c.id,kind:"Seed",location:cellLocation(c)};
   const blocked=command(full,{type:"ENTER_ORB",itemId:"item:seed:1"});

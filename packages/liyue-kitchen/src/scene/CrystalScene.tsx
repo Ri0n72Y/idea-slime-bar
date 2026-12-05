@@ -12,7 +12,7 @@ type Props = {
   state: GameState; hoverPlotId: PlotId | null; selectedCellId:string|null;
   onChoose: (cellId:string,plotId:PlotId|null) => void;
   onCollect: (ballId:string) => void;
-  onHarvest: (plotId:PlotId,plantId:string,leafId:string,fruitId:string) => void;
+  onStartHarvestDrag: (plotId:PlotId,plantId:string,leafId:string,fruitId:string,pointerId:number,x:number,y:number) => void;
   onSelectItem:(id:string)=>void;
   onStartGroundDrag:(id:string,pointerId:number,x:number,y:number)=>void;
   onRegisterDropTarget:(pick:(x:number,y:number)=>SceneDropTarget)=>()=>void;
@@ -30,7 +30,7 @@ function draw(app:Application,p:Props) {
   for(const c of grid){
     const plot=c.plotId?state.plots[c.plotId]:null;
     const center=project(camera,c.x+.5,c.y+.5),points=cellPolygon(camera,c);
-    const selected=p.selectedCellId===c.id||!!c.plotId&&(p.hoverPlotId===c.plotId||state.selectedPlotId===c.plotId);
+    const selected=p.selectedCellId===c.id||!!c.plotId&&(p.hoverPlotId===c.plotId||(!p.selectedCellId&&state.selectedPlotId===c.plotId));
     const g=new Graphics().poly(points).fill({color:plot?.open?0x658a55:0x4b6356})
       .stroke({color:selected?0xf4d78b:0x98b4a1,width:selected?3:1});
     g.hitArea=new Polygon(points);g.eventMode="static";g.cursor="pointer";
@@ -52,7 +52,11 @@ function draw(app:Application,p:Props) {
         const mature=leaf.fruit.stage==="MatureFruit",fruitId=leaf.fruit.fruitId;
         const mark=new Graphics().circle(fx,fy,Math.max(10,size*.095)).fill(mature?0xffd078:0x95bf87).stroke({color:0xf1e4b8,width:1});
         mark.eventMode="static";mark.cursor=mature?"pointer":"default";
-        mark.on("pointertap",event=>{event.stopPropagation();if(mature&&fruitId)p.onHarvest(plot.id,plant.id,leaf.id,fruitId);});
+        mark.on("pointerdown",event=>{
+          event.stopPropagation();if(!mature||!fruitId||event.button!==0)return;
+          const b=app.canvas.getBoundingClientRect();
+          p.onStartHarvestDrag(plot.id,plant.id,leaf.id,fruitId,event.pointerId,b.left+event.global.x*b.width/app.screen.width,b.top+event.global.y*b.height/app.screen.height);
+        });
         app.stage.addChild(mark);label(app,mature?"摘":"果",fx,fy,Math.max(10,size*.10),0x35291d);
       });
     }
@@ -63,7 +67,7 @@ function draw(app:Application,p:Props) {
         .stroke({color:state.selectedItemId===item.id?0xffef99:0x624923,width:2});
       mark.eventMode="static";mark.cursor="grab";
       mark.on("pointerdown",event=>{
-        event.stopPropagation();const b=app.canvas.getBoundingClientRect();
+        event.stopPropagation();if(event.button!==0)return;const b=app.canvas.getBoundingClientRect();
         p.onStartGroundDrag(item.id,event.pointerId,b.left+event.global.x*b.width/app.screen.width,b.top+event.global.y*b.height/app.screen.height);
       });
       mark.on("pointertap",event=>{event.stopPropagation();p.onSelectItem(item.id);});

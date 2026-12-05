@@ -41,6 +41,7 @@ type Drag = {
   itemId: string; kind: GameItem["kind"];
   pointerId: number; x: number; y: number;
   originX: number; originY: number; target: DropTarget | null;
+  harvest?:{plotId:PlotId;plantId:string;leafId:string;fruitId:string};
 };
 const emptyScene: SceneDropTarget = { plotId: null, ground: null };
 function dropTargetAt(x: number, y: number,
@@ -122,10 +123,13 @@ export function App() {
     pickRef.current = pick;
     return () => { if (pickRef.current === pick) pickRef.current = null; };
   }, []);
-  const choosePlot = (cellId:string,plotId: PlotId|null) => {setSelectedCellId(cellId);if(plotId)gameStore.dispatch({type:"SELECT_PLOT",plotId});};
+  const choosePlot = (cellId:string,plotId: PlotId|null) => {setSelectedCellId(cellId);gameStore.dispatch({type:"SELECT_PLOT",plotId});};
   const collectBall = (ballId: string) => gameStore.dispatch({ type: "COLLECT_BALL", ballId });
-  const harvestFruit = (plotId: PlotId, plantId: string, leafId: string, fruitId:string) =>
-    gameStore.dispatch({ type: "HARVEST", plotId, plantId, leafId, fruitId });
+  const beginHarvestDrag=(plotId:PlotId,plantId:string,leafId:string,fruitId:string,pointerId:number,x:number,y:number)=>{
+    if(!gameStore.isReady()||gameStore.getSnapshot().phase!=="DAY_WORK")return;
+    const next:Drag={itemId:fruitId,kind:"Aquamelon",pointerId,x,y,originX:x,originY:y,target:null,harvest:{plotId,plantId,leafId,fruitId}};
+    dragRef.current=next;setDrag(next);
+  };
   const selectItem = (itemId: string) => gameStore.dispatch({ type: "SELECT_ITEM", itemId });
   const beginDrag = (itemId: string, pointerId: number, x: number, y: number) => {
     const item = gameStore.getSnapshot().items[itemId];
@@ -157,7 +161,16 @@ export function App() {
       const target = dropTargetAt(event.clientX, event.clientY, pickRef.current, sceneRef.current === "workshop" ? workshopPickRef.current ?? (() => null) : null);
       dragRef.current = null;
       setDrag(null);
-      if (Math.hypot(event.clientX - current.originX, event.clientY - current.originY) < 8) return;
+      const moved=Math.hypot(event.clientX-current.originX,event.clientY-current.originY)>=8;
+      if(current.harvest){
+        if(!moved){gameStore.dispatch({type:"HARVEST",...current.harvest});return;}
+        const destination:ItemLocation|null=target.zone&&isSurfaceKind(target.zone)?{kind:target.zone,...target.point} as ItemLocation:
+          target.scene.ground?{kind:"ground",...target.scene.ground}:null;
+        if(destination)gameStore.dispatch({type:"HARVEST",...current.harvest,destination});
+        else gameStore.dispatch({type:"REJECT_DROP",reason:"未选中合法收获位置，果实仍挂在树上。"});
+        return;
+      }
+      if(!moved)return;
       if (target.zone === "orb") {
         gameStore.dispatch({ type: "ENTER_ORB", itemId: current.itemId });
       } else {
@@ -165,6 +178,7 @@ export function App() {
         if(!source)return;
         if(current.kind==="Seed" && source.location.kind==="ground" && target.scene.plotId && !target.zone){
           gameStore.dispatch({type:"PLANT_SEED",itemId:current.itemId,plotId:target.scene.plotId});
+          if(target.scene.ground)setSelectedCellId(target.scene.ground.cellId);
           return;
         }
         const destination:ItemLocation|null =
@@ -296,6 +310,8 @@ export function App() {
             {...tapAction("reopen-report", () => setReportDismissed(null))}>查看第 {report.fromDay} 天夜间简报</button>}
         </section>
   );
+  const chosenCell=selectedCellId?state.space?.cells[selectedCellId]:undefined;
+  const canCultivate=!!chosenCell&&isCellFree(state,chosenCell)&&(!chosenCell.plotId||!state.plots[chosenCell.plotId].open);
   const crystalPanel = (
 <section className="region crystal-region" aria-label="洞天水晶球" data-testid="region-crystal">
           <div className="crystal-title">
@@ -303,18 +319,19 @@ export function App() {
             <span>{Object.keys(state.looseBalls).length} 枚元素球待收集 · 点击收集</span>
           </div>
           <CrystalScene key={worldEpoch} state={state} selectedCellId={selectedCellId} hoverPlotId={drag?.target?.scene.plotId ?? null}
-            onChoose={choosePlot} onCollect={collectBall} onHarvest={harvestFruit}
+            onChoose={choosePlot} onCollect={collectBall} onStartHarvestDrag={beginHarvestDrag}
             onSelectItem={selectItem} onStartGroundDrag={startGroundDrag}
             onRegisterDropTarget={registerDropTarget} />
           <div className="crystal-footer">
-            <span data-testid="selected-plot">当前地格：{state.selectedPlotId ? plotLabel(state.selectedPlotId) : "未选择"}</span>
+            <span data-testid="selected-plot">当前地格：{chosenCell?`(${chosenCell.x}, ${chosenCell.y})`:state.selectedPlotId ? plotLabel(state.selectedPlotId) : "未选择"}</span>
             <span data-testid="plant-stage">{state.selectedPlotId ? growthStageLabel(stageLabel(state, state.selectedPlotId)) : "拖放种子至开放地格"}</span>
             <div className="plot-purchases" data-testid="plot-purchases">
+              <span>{canCultivate?"选择未使用的开垦权益":"先选一块未开垦的空地"}</span>
               {(["P02", "P03", "P04", "P05", "P06", "P07"] as const)
                 .filter(id => !state.plots[id].open).map(id => (
                 <button key={id} type="button" data-testid={`unlock-${id}`}
-                  disabled={state.phase !== "DAY_WORK"}
-                  {...tapAction(`unlock-${id}`, () => {const c=selectedCellId?state.space?.cells[selectedCellId]:undefined;gameStore.dispatch({type:"UNLOCK_PLOT",plotId:id,cellId:c&&isCellFree(state,c)&&(c.plotId===null||c.plotId===id)?c.id:undefined});})}>
+                  disabled={state.phase !== "DAY_WORK"||!canCultivate}
+                  {...tapAction(`unlock-${id}`, () => {if(chosenCell&&canCultivate)gameStore.dispatch({type:"UNLOCK_PLOT",plotId:id,cellId:chosenCell.id});})}>
                   开垦{plotLabel(id)} · {ECONOMY_CANDIDATE.plotCosts[id]}仙力
                 </button>
               ))}

@@ -107,7 +107,7 @@ export type GameState = {
   notice: Notice;
 };
 export type Command =
-  | { type: "SELECT_PLOT"; plotId: PlotId }
+  | { type: "SELECT_PLOT"; plotId: PlotId | null }
   | { type: "UNLOCK_PLOT"; plotId: PlotId; cellId?: string }
   | { type: "ENTER_ORB"; itemId: string }
   | { type: "PLANT_SEED"; itemId: string; plotId: PlotId }
@@ -249,9 +249,11 @@ export function applyCommand(previous: GameState, command: Command): GameState {
 }
 function applyDomainCommand(previous: GameState, command: Command): GameState {
   if (command.type === "SELECT_PLOT") {
+    if(command.plotId===null){if(!previous.space)return previous;const state=structuredClone(previous);state.selectedPlotId=null;return notice(state,"info","已选中空地，可选择未使用的开垦权益。");}
     const p = validPlot(previous, command.plotId);
     if (!p) return previous;
     const state = structuredClone(previous);
+    if (!p.open && state.space) state.selectedPlotId=null;
     if (!p.open) return notice(state, "locked", `${p.id} 尚未开垦。消耗 ${ECONOMY_CANDIDATE.plotCosts[p.id as keyof typeof ECONOMY_CANDIDATE.plotCosts]} 洞天仙力可开垦。`);
     state.selectedPlotId = state.selectedPlotId === p.id ? null : p.id;
     return notice(state, state.selectedPlotId ? "success" : "info",
@@ -368,11 +370,14 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
     case "UNLOCK_PLOT": {
       const originalCell = plotCell(state,command.plotId);
       const targetCell = state.space && command.cellId ? state.space.cells[command.cellId] : originalCell;
-      if(state.space && (!originalCell || !targetCell || !isCellFree(state,targetCell) || (targetCell.plotId !== null && targetCell.plotId !== command.plotId)))
+      if(state.space && (!originalCell || !targetCell || !isCellFree(state,targetCell) || (targetCell.plotId !== null && targetCell.plotId !== command.plotId && state.plots[targetCell.plotId].open)))
         return notice(state,"locked","该地格不可开垦或已占用。");
       const result = unlockPlot(state, command.plotId);
       if (!result.ok) return notice(state, "locked", result.reason);
-      if(originalCell && targetCell && originalCell !== targetCell){ originalCell.plotId=null; targetCell.plotId=command.plotId; for(const item of Object.values(state.items))if(item.location.kind==="ground"&&item.location.cellId===originalCell.id)item.location.plotId="P01"; }
+      if(originalCell && targetCell && originalCell !== targetCell){
+        originalCell.plotId=targetCell.plotId; targetCell.plotId=command.plotId;
+        for(const item of Object.values(state.items))if(item.location.kind==="ground"&&item.location.cellId===originalCell.id)item.location.plotId=originalCell.plotId??"P01";
+      }
       event(state, "unlock", `${command.plotId} 已开垦，花费 ${result.cost} 仙力`);
       state.selectedPlotId = command.plotId;
       return notice(state, "success", `已开垦 ${command.plotId}，花费 ${result.cost} 仙力。`);
@@ -457,7 +462,7 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
           const cell=dest.cellId?state.space.cells[dest.cellId]:plotCell(state,dest.plotId);
           location=cell&&isCellFree(state,cell)?cellLocation(cell):null;
         }else if(!dest)location=surfaceLocation(state,"storage");
-        else if(isSurfaceKind(dest.kind)){
+        else if(isSurfaceKind(dest.kind)&&dest.kind!=="workshop-ground"){
           const xy="x" in dest&&"y" in dest?dest:undefined;
           location=surfaceLocation(state,dest.kind,xy?.x,xy?.y);
         }else location=null;
@@ -520,6 +525,8 @@ function applyDomainCommand(previous: GameState, command: Command): GameState {
           return notice(state, "locked", "工作台已被占用，材料未移动。");
       }
       if(state.space){
+        if(item.kind==="Aquamelon"&&dest.kind==="workshop-ground"&&state.space.pendingHarvest[sourceKey(item.source)]===item.id)
+          return notice(state,"locked","先将落果收进柜台、仓储或合法设备。");
         let location:ItemLocation|null=null;
         if(dest.kind==="ground"){
           const cell=dest.cellId?state.space.cells[dest.cellId]:plotCell(state,dest.plotId);
