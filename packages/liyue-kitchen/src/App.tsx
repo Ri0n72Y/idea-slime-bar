@@ -188,6 +188,21 @@ export function App() {
       setDrag(null);
       gameStore.dispatch({ type: "REJECT_DROP", reason: "已取消拖放，物品位置不变。" });
     };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", escape);
+    };
+  }, []);
+
+  const dragging=drag!==null;
+  useEffect(()=>{
+    if(!dragging)return;
     let frame=0;
     const panDuringDrag=()=>{
       const current=dragRef.current,el=viewportRef.current;
@@ -196,18 +211,8 @@ export function App() {
       frame=requestAnimationFrame(panDuringDrag);
     };
     frame=requestAnimationFrame(panDuringDrag);
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", escape);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", escape);
-    };
-  }, []);
+    return()=>cancelAnimationFrame(frame);
+  },[dragging]);
 
   if (!ready) return (
     <main className="loading" data-testid="loading-save">
@@ -570,9 +575,7 @@ export function App() {
               <div className="workshop-device-control" style={workshopOverlay("juice","left")}>{juicePanel}</div>
             </div>
           </div>
-          <div className="workshop-center-overlay" style={workshopOverlay("order")} data-testid="counter-middle">
-            {ordersPanel}
-          </div>
+
           <div className="workshop-right-overlay" style={workshopOverlay("right")} data-testid="counter-right"
             aria-label="右侧操作台（目前保留设备扩展位）" />
           <div className="workshop-cabinet-overlay" style={workshopOverlay("cabinets")} data-testid="counter-cabinets">
@@ -581,6 +584,7 @@ export function App() {
           </div>
         </main>
           </div>
+          <div className="workshop-order-dock" data-testid="counter-middle">{ordersPanel}</div>
         </div>
       ) : (
         <main className="garden-scene" data-testid="garden-scene">

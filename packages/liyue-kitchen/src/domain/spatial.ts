@@ -158,6 +158,8 @@ export function validSpatialState(state: GameState): boolean {
       layers.add(loc.z);
     }
   }
+  for(const key of state.harvestedSources) if(key.split("/").length===4 &&
+    !state.adeptalEnergy.rewardedIds.includes("harvest:"+key) && !Object.hasOwn(world.pendingHarvest,key))return false;
   for(const [key,id] of Object.entries(world.pendingHarvest)){
     const item=state.items[id];
     if(!item||item.kind!=="Aquamelon"||item.location.kind!=="ground"||sourceKey(item.source)!==key||

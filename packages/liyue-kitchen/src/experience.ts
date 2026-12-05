@@ -33,6 +33,8 @@ export function nextActionHint(state: GameState, scene: "workshop" | "garden" = 
   const items = Object.values(state.items);
   const planted = PLOT_IDS.some(id => state.plots[id].open && !!state.plots[id].plant);
   const openingSeed = state.opening && items.find(item => item.kind === "Seed" && item.id === "item:seed:1");
+  if (openingSeed && state.space && openingSeed.location.kind !== "ground") return scene==="workshop"
+    ? "把开局种子拖进水晶球，再进入洞天播种。" : "开局种子仍在工坊，先将它送进洞天。";
   if (openingSeed?.location.kind === "workshop-ground") return scene === "workshop"
     ? "把工坊地面的种子拖入水晶球的圆形区域，再进入园地。"
     : "开局种子仍在工坊地面，请返回工坊将种子拖进水晶球。";

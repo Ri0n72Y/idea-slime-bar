@@ -5,6 +5,9 @@ import { newReactionState } from "./reactions.ts";
 import { zeros } from "./config.ts";
 import { validateSave, saveEnvelope } from "./save.ts";
 import { openingTutorial, hasDeliveredHomegrownJuice } from "./tutorial.ts";
+import { enableSpatialWorld, freeCells, cellLocation, cells, allocateFruitIds, plotCell } from "./spatial.ts";
+import { fitGrid, project, unproject, gridAt } from "../scene/plotGeometry.ts";
+import { sourceKey } from "./game.ts";
 
 const command = (g: GameState, c: Parameters<typeof applyCommand>[1]) => applyCommand(g, c);
 const byKind = (g: GameState, kind: string) => {
@@ -188,4 +191,108 @@ test("opening tutorial proves homegrown cup delivery through harvest, processing
   const withoutHarvest = structuredClone(g);
   withoutHarvest.harvestedSources = [];
   assert.equal(hasDeliveredHomegrownJuice(withoutHarvest), false);
+});
+
+function spatialDawn(g:GameState){
+  return command(command(g,{type:"REQUEST_END_DAY"}),{type:"CONFIRM_END_DAY",expectedDay:g.day});
+}
+test("B: D1 has nine cells, one cultivation right, and full-grid rejection does not draw randomness",()=>{
+  let g=enableSpatialWorld(newOpeningGame(123));
+  assert.equal(cells(g).length,9);
+  assert.equal(Object.values(g.plots).filter(p=>p.open).length,1);
+  assert.equal(g.plots.P01.soil.reduce((a,b)=>a+b,0).toFixed(0),"1000");
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
+  const full=structuredClone(g);
+  for(const c of cells(full))full.items["fixture:"+c.id]={id:"fixture:"+c.id,kind:"Seed",location:cellLocation(c)};
+  const blocked=command(full,{type:"ENTER_ORB",itemId:"item:seed:1"});
+  assert.equal(blocked.randomState,full.randomState);
+  assert.deepEqual(blocked.items,full.items);
+  g=command(g,{type:"ENTER_ORB",itemId:"item:seed:1"});
+  assert.equal(g.items["item:seed:1"].location.kind,"ground");
+  g=command(g,{type:"PLANT_SEED",plotId:"P01",itemId:"item:seed:1"});
+  assert.ok(g.plots.P01.plant);
+  assert.equal(g.items["item:seed:1"],undefined);
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
+});
+test("B: competing ripe fruit, next-day retry, one collection reward and stale fruit ID rejection",()=>{
+  let g=enableSpatialWorld(mature(2));
+  const origin=plotCell(g,"P01")!;
+  const adjacent=freeCells(g,origin,true);
+  assert.equal(adjacent.length,8);
+  for(const c of adjacent.slice(1))g.items["fixture:"+c.id]={id:"fixture:"+c.id,kind:"Seed",location:cellLocation(c)};
+  g=spatialDawn(g);
+  assert.equal(Object.keys(g.space!.pendingHarvest).length,1);
+  assert.equal(g.plots.P01.plant!.leaves.filter(l=>l.fruit).length,1);
+  assert.equal(g.adeptalEnergy.rewardedIds.filter(id=>id.startsWith("harvest:")).length,0);
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
+  const first=Object.values(g.space!.pendingHarvest)[0];
+  const before=g.items[first].location;
+  const blocked=command(g,{type:"MOVE_ITEM",itemId:first,destination:cellLocation(adjacent[1])});
+  assert.deepEqual(blocked.items[first].location,before);
+  g=command(g,{type:"MOVE_ITEM",itemId:first,destination:{kind:"storage"}});
+  assert.equal(Object.keys(g.space!.pendingHarvest).length,0);
+  assert.equal(g.adeptalEnergy.rewardedIds.filter(id=>id.startsWith("harvest:")).length,1);
+  const reward=g.adeptalEnergy.balance;
+  g=command(g,{type:"MOVE_ITEM",itemId:first,destination:{kind:"inventory"}});
+  assert.equal(g.adeptalEnergy.balance,reward);
+  g=spatialDawn(g);
+  assert.equal(g.plots.P01.plant!.leaves.filter(l=>l.fruit).length,0);
+  assert.equal(Object.keys(g.space!.pendingHarvest).length,1);
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
+  const plant=g.plots.P01.plant!,leaf=plant.leaves[0];
+  leaf.fruit=structuredClone(mature().plots.P01.plant!.leaves[0].fruit!);
+  allocateFruitIds(g);
+  const stale=command(g,{type:"HARVEST",plotId:"P01",plantId:plant.id,leafId:leaf.id,fruitId:"stale"});
+  assert.deepEqual(stale.items,g.items);
+  g=command(g,{type:"HARVEST",plotId:"P01",plantId:plant.id,leafId:leaf.id,fruitId:leaf.fruit.fruitId});
+  assert.equal(g.adeptalEnergy.rewardedIds.filter(id=>id.startsWith("harvest:")).length,2);
+  assert.equal(new Set(g.harvestedSources).size,3);
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
+});
+test("B: old ground items migrate without loss, continuous surface stacking preserves IDs and rejects invalid placement",()=>{
+  const old=harvested(2);
+  const g=enableSpatialWorld(old);
+  assert.deepEqual(Object.keys(g.items),Object.keys(old.items));
+  assert.equal(g.randomState,old.randomState);
+  assert.deepEqual(g.adeptalEnergy,old.adeptalEnergy);
+  assert.deepEqual(g.harvestedSources,old.harvestedSources);
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
+  const fruit=Object.values(g.items).filter(i=>i.kind==="Aquamelon");
+  const a=command(g,{type:"MOVE_ITEM",itemId:fruit[0].id,destination:{kind:"counter",x:1320,y:530}});
+  const b=command(a,{type:"MOVE_ITEM",itemId:fruit[1].id,destination:{kind:"counter",x:1320,y:530}});
+  const x=b.items[fruit[0].id].location,y=b.items[fruit[1].id].location;
+  assert.equal(x.kind,"counter");assert.equal(y.kind,"counter");
+  assert.ok(x.kind==="counter"&&y.kind==="counter"&&y.z!>x.z!);
+  const bad=command(b,{type:"MOVE_ITEM",itemId:fruit[1].id,destination:{kind:"counter",x:300,y:520}});
+  assert.deepEqual(bad.items,b.items);
+  assert.deepEqual(validateSave(saveEnvelope(b)),b);
+});
+test("B: same source fruit cycle survives real juice processing and delivery; grid projection has inverse",()=>{
+  let g=enableSpatialWorld(newOpeningGame());
+  const camera=fitGrid(cells(g),340,440);
+  for(const c of cells(g)){
+    const p=project(camera,c.x+.5,c.y+.5);
+    assert.deepEqual(gridAt(camera,p.x,p.y),{x:c.x,y:c.y});
+    const q=unproject(camera,p.x,p.y);
+    assert.ok(Math.abs(q.u-c.x-.5)<1e-9&&Math.abs(q.v-c.y-.5)<1e-9);
+  }
+  g=command(g,{type:"ENTER_ORB",itemId:"item:seed:1"});
+  g=command(g,{type:"PLANT_SEED",plotId:"P01",itemId:"item:seed:1"});
+  const plant=g.plots.P01.plant!;plant.stage="Sapling";
+  const leaf=structuredClone(mature().plots.P01.plant!.leaves[0]);leaf.id=plant.id+":leaf:1";plant.leaves.push(leaf);
+  allocateFruitIds(g);
+  g=command(g,{type:"HARVEST",plotId:"P01",plantId:plant.id,leafId:leaf.id,fruitId:leaf.fruit!.fruitId});
+  const fruit=Object.values(g.items).find(i=>i.kind==="Aquamelon"&&i.id!==OPENING_FRUIT_ID)!;
+  assert.ok(isEdible(fruit));
+  const key=sourceKey(fruit.source);
+  g=command(g,{type:"MOVE_ITEM",itemId:fruit.id,destination:{kind:"workbench",slot:"peel"}});
+  g=command(g,{type:"PROCESS_ITEM",itemId:fruit.id,action:"PEEL"});
+  g=processed(moved(g,"PeeledFlesh","juice"),"PeeledFlesh","JUICE");
+  g=processed(g,"RawJuice","CUP");
+  const cup=byKind(g,"AquamelonJuiceCup");assert.ok(isEdible(cup));
+  assert.equal(sourceKey(cup.source),key);
+  g=command(g,{type:"ACCEPT_ORDER",orderId:"order:first"});
+  g=command(g,{type:"DELIVER_ORDER",orderId:"order:first",itemIds:[cup.id]});
+  assert.equal(hasDeliveredHomegrownJuice(g),true);
+  assert.deepEqual(validateSave(saveEnvelope(g)),g);
 });

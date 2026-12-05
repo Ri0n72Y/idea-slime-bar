@@ -624,3 +624,10 @@
   .game-shell .dialog-backdrop { position:fixed; }
   .game-shell .dialog-pane { width:min(96%,720px); }
 }
+
+.workshop-order-dock .orders { min-height:120px; }
+.workshop-order-dock .orders-scroller { display:flex; flex-wrap:wrap; gap:8px; }
+.workshop-order-dock .order-panel { flex:1 1 260px; max-width:480px; padding:8px; }
+.workshop-order-dock .order-main-action { min-height:40px; }
+.workshop-viewport .workshop-pixi-scene .region { font-size:13px; }
+@media(min-width:1200px){.workshop-pan{display:none;}}
