@@ -7,10 +7,13 @@ import { ELEMENTS } from "./config.ts";
 import { createOrder, type KitchenOrder } from "./orders.ts";
 import { VISITOR_GIFT_EVENT, VISITOR_GIFT_ID, VISITOR_ID, isVisitorOrderId, newVisitor } from "./visitors.ts";
 
+import { enableSpatialWorld, validSpatialState, isSurfaceKind } from "./spatial.ts";
+
 const DB_NAME = "liyue-kitchen";
 const STORE_NAME = "game-saves";
 const SAVE_KEY = "primary";
 export const SAVE_VERSION = 6 as const;
+export const SPATIAL_SAVE_VERSION = 7 as const;
 
 export const CONTENT_ID = "liyue-kitchen";
 type SaveRecord = SaveEnvelope<unknown>;
@@ -18,8 +21,9 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isVector = (v: unknown): v is number[] =>
   Array.isArray(v) && v.length === 7 && v.every(n => typeof n === "number" && Number.isFinite(n) && n >= 0);
-const validLocation = (value: unknown): value is ItemLocation => {
+const validLocation = (value: unknown, spatial = false): value is ItemLocation => {
   if (!isObject(value)) return false;
+  if (spatial && isSurfaceKind(String(value.kind))) return typeof value.x === "number" && typeof value.y === "number" && typeof value.z === "number";
   if (value.kind === "inventory" || value.kind === "storage")
     return Object.keys(value).length === 1;
   if (value.kind === "workshop-ground")
@@ -40,15 +44,16 @@ const validReaction = (value: unknown): boolean => {
 const validSource = (value: unknown): boolean =>
   isObject(value) && PLOT_IDS.includes(value.plotId as never) &&
   typeof value.plantId === "string" && value.plantId.length > 0 &&
-  typeof value.leafId === "string" && value.leafId.length > 0;
+  typeof value.leafId === "string" && value.leafId.length > 0 &&
+  (!Object.hasOwn(value,"fruitId") || (typeof value.fruitId==="string" && value.fruitId.length>0 && !value.fruitId.includes("/")));
 
-const validItem = (id: string, value: unknown): value is GameItem => {
-  if (!isObject(value) || value.id !== id || !validLocation(value.location)) return false;
+const validItem = (id: string, value: unknown, spatial = false): value is GameItem => {
+  if (!isObject(value) || value.id !== id || !validLocation(value.location, spatial)) return false;
   const loc = value.location;
-  if (value.kind === "Seed") return (loc.kind === "inventory" || loc.kind === "ground" || loc.kind === "workshop-ground") &&
+  if (value.kind === "Seed") return (loc.kind === "inventory" || loc.kind === "ground" || loc.kind === "workshop-ground" || (spatial && isSurfaceKind(loc.kind))) &&
     (!Object.hasOwn(value, "origin") || validSource(value.origin)) &&
     (!Object.hasOwn(value, "affinity") || isVector(value.affinity));
-  if (loc.kind === "workshop-ground") return false;
+  if (!spatial && loc.kind === "workshop-ground") return false;
   if (value.kind === "VisitorGift") return loc.kind !== "workbench" &&
     id === VISITOR_GIFT_ID && value.visitorId === VISITOR_ID &&
     value.eventId === VISITOR_GIFT_EVENT && value.title === "旅人木牌";
@@ -79,8 +84,9 @@ const validItem = (id: string, value: unknown): value is GameItem => {
 /** Validate U2/U3/U4 snapshots and upgrade to U5/U6 without minting resources. */
 export function validateSave(input: unknown): GameState | null {
   const value = readSaveHeader(input, CONTENT_ID, true);
-  if (!value || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== SAVE_VERSION) ||
+  if (!value || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== SAVE_VERSION && value.version !== SPATIAL_SAVE_VERSION) ||
       !isObject(value.game)) return null;
+  const spatial = value.version === SPATIAL_SAVE_VERSION;
   const legacySeed = value.version === 1;
   const g = structuredClone(value.game);
   if (g.schemaVersion !== value.version || !Number.isSafeInteger(g.day) || (g.day as number) < 1 ||
@@ -168,7 +174,7 @@ export function validateSave(input: unknown): GameState | null {
     migrateDiscoveryEvidence(g as GameState);
   }
   if (value.version < SAVE_VERSION) g.visitor = newVisitor();
-  g.schemaVersion = SAVE_VERSION;
+  g.schemaVersion = spatial ? SPATIAL_SAVE_VERSION : SAVE_VERSION;
   if (!isObject(g.discoveries) || !isObject(g.technology) || !isObject(g.labor) ||
       !Array.isArray(g.labor.manualBallIds) || !Array.isArray(g.labor.wateredElements))
     return null;
@@ -261,7 +267,7 @@ export function validateSave(input: unknown): GameState | null {
       (v.thankedAtDay !== null) !== a.rewardedIds.includes("visitor:yan:thanks")) return null;
   const sourceKeys = new Set<string>();
   for (const key of g.harvestedSources) {
-    if (typeof key !== "string" || !/^P0[1-7]\/[^/]+\/[^/]+$/.test(key) ||
+    if (typeof key !== "string" || !(spatial ? /^P0[1-7]\/[^/]+\/[^/]+(?:\/[^/]+)?$/ : /^P0[1-7]\/[^/]+\/[^/]+$/).test(key) ||
         sourceKeys.has(key)) return null;
     sourceKeys.add(key);
   }
@@ -300,9 +306,9 @@ export function validateSave(input: unknown): GameState | null {
       }).length > 1 ||
       (v.thankedAtDay !== null && !issued.some(id =>
         (orderRecords[id] as KitchenOrder).state === "completed"))) return null;
-  if (Object.entries(g.items).some(([id, item]) => !validItem(id, item))) return null;
+  if (Object.entries(g.items).some(([id, item]) => !validItem(id, item, spatial))) return null;
   const plotsById = g.plots as Record<string, unknown>;
-  if (Object.values(g.items).some(item => isObject(item) && isObject(item.location) &&
+  if (!spatial && Object.values(g.items).some(item => isObject(item) && isObject(item.location) &&
       item.location.kind === "ground" &&
       (!isObject(plotsById[item.location.plotId as string]) ||
         (plotsById[item.location.plotId as string] as Record<string, unknown>).open !== true)))
@@ -334,7 +340,7 @@ export function validateSave(input: unknown): GameState | null {
     const seed = g.items[OPENING_SEED_ID];
     if (opening.plantedPlantId === null) {
       if (!isObject(seed) || seed.kind !== "Seed" || !sameVector(seed.affinity, opening.affinity) ||
-          !isObject(seed.location) || (seed.location.kind !== "workshop-ground" && seed.location.kind !== "ground")) return null;
+          !isObject(seed.location) || (seed.location.kind !== "workshop-ground" && seed.location.kind !== "ground" && !(spatial && isSurfaceKind(String(seed.location.kind))))) return null;
     } else if (seed !== undefined || !Object.values(g.plots).some(p =>
         isObject(p) && isObject(p.plant) && p.plant.id === opening.plantedPlantId) &&
         !g.harvestedSources.some(k => typeof k === "string" && k.split("/")[1] === opening.plantedPlantId)) return null;
@@ -398,18 +404,18 @@ export function validateSave(input: unknown): GameState | null {
     if (!isObject(item)) return null;
     if (item.kind === "VisitorGift") continue;
     if (item.kind === "Seed") {
-      if (isObject(item.location) && item.location.kind === "workshop-ground" &&
+      if (!spatial && isObject(item.location) && item.location.kind === "workshop-ground" &&
           (opening === undefined || item.id !== OPENING_SEED_ID)) return null;
       if (Object.hasOwn(item, "origin")) {
         const src = item.origin as { plotId: string; plantId: string; leafId: string };
-        const key = `${src.plotId}/${src.plantId}/${src.leafId}`;
+        const key = sourceKey(src as SourceIdentity);
         if (!sourceKeys.has(key) || originSeeds.has(key)) return null;
         originSeeds.add(key);
       }
       continue;
     }
     const source = item.source as { plotId: string; plantId: string; leafId: string };
-    const key = `${source.plotId}/${source.plantId}/${source.leafId}`;
+    const key = sourceKey(source as SourceIdentity);
     if (!sourceKeys.has(key) && !(opening !== undefined && key === initialKey)) return null;
     const sourceSet = item.kind === "Shell" ? shellSources : edibleSources;
     if (typeof item.batchId === "string") {
@@ -433,23 +439,25 @@ export function validateSave(input: unknown): GameState | null {
     const tree = plot.plant;
     if (isObject(tree) && tree.id === source.plantId && Array.isArray(tree.leaves)) {
       const leaf = tree.leaves.find(l => isObject(l) && l.id === source.leafId);
-      if (!isObject(leaf) || leaf.fruit !== null) return null;
+      if (!isObject(leaf) || (leaf.fruit !== null && (!spatial || !isObject(leaf.fruit) || ("fruitId" in source && leaf.fruit.fruitId === source.fruitId)))) return null;
     }
   }
   for (const item of Object.values(g.items)) {
     if (!isObject(item) || item.kind !== "Shell") continue;
     const src = item.source as { plotId: string; plantId: string; leafId: string };
-    const key = `${src.plotId}/${src.plantId}/${src.leafId}`;
+    const key = sourceKey(src as SourceIdentity);
     if (Object.values(g.items).some(other => isObject(other) && other.kind === "Aquamelon" &&
-      isObject(other.source) && `${other.source.plotId}/${other.source.plantId}/${other.source.leafId}` === key))
+      isObject(other.source) && sourceKey(other.source as SourceIdentity) === key))
       return null;
   }
+  if (spatial) { if (!validSpatialState(g as GameState)) return null; }
+  else if (Object.hasOwn(g,"space")) return null;
   return g as GameState;
 }
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, SAVE_VERSION);
+    const request = indexedDB.open(DB_NAME, SPATIAL_SAVE_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
@@ -478,12 +486,14 @@ export async function loadGame(): Promise<GameState | null> {
   if (record === undefined) return null;
   const game = validateSave(record);
   if (!game) throw new Error("存档损坏或版本不受支持；不会覆盖已有存档");
-  if (record.version !== SAVE_VERSION || record.contentId !== CONTENT_ID) await saveGame(game);
-  return game;
+  const migrated = enableSpatialWorld(game);
+  if (!validateSave(saveEnvelope(migrated))) throw new Error("旧存档空间迁移失败，未覆盖原存档");
+  if (record.version !== SPATIAL_SAVE_VERSION || record.contentId !== CONTENT_ID) await saveGame(migrated);
+  return migrated;
 }
 /** Share the exact IndexedDB save envelope with downloadable backups. */
 export function saveEnvelope(game: GameState): SaveRecord {
-  return createSaveEnvelope(CONTENT_ID, SAVE_VERSION, game);
+  return createSaveEnvelope(CONTENT_ID, game.schemaVersion, game);
 }
 export async function saveGame(game: GameState): Promise<void> {
   const record = saveEnvelope(game);
